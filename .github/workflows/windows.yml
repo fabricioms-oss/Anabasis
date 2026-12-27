@@ -1,0 +1,40 @@
+name: windows
+
+# Gera anabasis.exe e bancada.exe quando uma versão é marcada (git tag v...) ou à mão pela aba Actions.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    env:
+      ANABASIS_VERSAO: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust fixo (mesma versão da máquina de desenvolvimento)
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+      - uses: Swatinem/rust-cache@v2
+      - name: Testes
+        run: cargo test --release -p ficha -p sim
+      - name: Compilar
+        run: cargo build --release -p jogo -p bancada
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anabasis-${{ github.ref_name }}
+          path: |
+            target/release/anabasis.exe
+            target/release/bancada.exe
+      - name: Publicar em Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/release/anabasis.exe
+            target/release/bancada.exe

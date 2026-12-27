@@ -1,0 +1,57 @@
+//! Bancada: roda a batalha sem tela e imprime uma linha por medição.
+//!
+//! Sem argumentos (duplo clique no Windows): confere o determinismo e mede 20 mil homens
+//! com 1, 4 e todos os núcleos, depois espera Enter.
+//! Com argumentos: `bancada --homens 20000 --passos 300 --nucleos 4 --semente 1415`.
+
+use std::io::BufRead;
+
+const VERSAO: &str = match option_env!("ANABASIS_VERSAO") {
+    Some(v) => v,
+    None => "local",
+};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let maquina = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    println!("Anabasis bancada {VERSAO}, {maquina} núcleos lógicos, passo de {} Hz", sim::HZ);
+
+    if args.is_empty() {
+        let um = sim::rodar(5000, 450, 1, 1415);
+        let ok = [2, 8].iter().all(|&n| sim::rodar(5000, 450, n, 1415) == um);
+        println!("determinismo 1/2/8 núcleos: {}", if ok { "ok" } else { "FALHOU" });
+        for n in [1, 4, maquina] {
+            println!("{}", linha(20000, 300, n, 1415));
+        }
+        println!("Pressione Enter para sair.");
+        let _ = std::io::stdin().lock().lines().next();
+        return;
+    }
+
+    let v = |nome: &str, padrao: u64| -> u64 {
+        args.iter()
+            .position(|a| a == nome)
+            .and_then(|i| args.get(i + 1))
+            .map(|s| s.parse().expect("número"))
+            .unwrap_or(padrao)
+    };
+    let homens = v("--homens", 20000) as usize;
+    let passos = v("--passos", 300);
+    let nucleos = v("--nucleos", maquina as u64) as usize;
+    let semente = v("--semente", 1415);
+    println!("{}", linha(homens, passos, nucleos, semente));
+}
+
+fn linha(homens: usize, passos: u64, nucleos: usize, semente: u64) -> String {
+    let (ms, digital) = sim::medir(homens, passos, nucleos, semente);
+    // Os 10 primeiros passos ficam de fora: incluem alocação de memória.
+    let mut v: Vec<f64> = ms.iter().skip(10).copied().collect();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let p = |q: usize| v[(v.len() * q / 100).min(v.len() - 1)];
+    format!(
+        "homens={homens} passos={passos} nucleos={nucleos} ms_mediana={:.2} ms_p95={:.2} ms_max={:.2} digital={digital:016x}",
+        p(50),
+        p(95),
+        v[v.len() - 1]
+    )
+}
