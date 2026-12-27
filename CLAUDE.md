@@ -34,6 +34,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 - Em aberto, decidir antes da etapa 2: como o salto de degrau convive com o atraso das ordens; o que o general vê de cima. Pergunta: o tempo pode acelerar?
 
 ## Etapas
+Detalhe, contradições e riscos em `PLANO.md`.
 1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b corpo e empurrão · 1c mente e pânico · 1d combate leve · 1e desenho · 1f bateria e medição.
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
