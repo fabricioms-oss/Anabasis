@@ -54,10 +54,14 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Gerar os .exe: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
 - 1a: compilação no GitHub levou 3 min 12 s (primeira, sem cache); testes de determinismo passaram também no Windows.
 
-PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads), 32 GB, Radeon RX 7… (modelo a confirmar pelo título da janela).
+PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads), 32 GB, AMD Radeon RX 7700 XT (Vulkan).
 
 ## Registro de medidas
-- 1a, nuvem, 2 núcleos, movimento provisório: 20 mil homens, mediana 0,76 ms por passo, p95 0,99 ms. Só referência.
+- 1a, movimento provisório, 20 mil homens, 300 passos, semente 1415 (ms por passo, mediana / p95):
+  - nuvem, 2 núcleos: 0,76 / 0,99. Só referência.
+  - PC de meta: 1 núcleo 0,67 / 0,73; 4 núcleos 0,29 / 0,58; 20 núcleos 0,41 / 0,75. Com carga tão leve, 20 rende menos que 4 (custo de dividir o trabalho).
+  - Impressão digital igual no Linux e no Windows (faddfc3137c7ea46): mesma semente, mesmo resultado nas duas máquinas.
+- Próximo: 1b.
 
 ## Commits
 Terminar a mensagem de commit com:
