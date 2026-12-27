@@ -51,7 +51,8 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 ## Rodar
 - Testes: `cargo test --release -p ficha -p sim`
 - Bancada: `cargo run --release -p bancada -- --homens 20000 --passos 300 --nucleos 2`
-- Gerar os .exe: `git tag vNOME && git push origin vNOME`. O GitHub (aba Actions) compila no Windows com Rust 1.100.1 e publica em Releases.
+- Gerar os .exe: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
+- 1a: compilação no GitHub levou 3 min 12 s (primeira, sem cache); testes de determinismo passaram também no Windows.
 
 PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads), 32 GB, Radeon RX 7… (modelo a confirmar pelo título da janela).
 
