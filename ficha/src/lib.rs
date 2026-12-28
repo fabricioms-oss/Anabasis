@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub mod sorteio;
 
 /// Versão do formato de arquivo. Subir quando um campo mudar de sentido.
-pub const VERSAO_FORMATO: u32 = 1;
+pub const VERSAO_FORMATO: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Homem {
@@ -15,6 +15,9 @@ pub struct Homem {
     pub corpo: Corpo,
     pub tracos: Tracos,
     pub equipamento: Equipamento,
+    /// Ids dos amigos. Os laços nascem na formação e passam de uma batalha para outra.
+    #[serde(default)]
+    pub amigos: Vec<u64>,
 }
 
 /// Medidas do corpo. São a fonte única para os três degraus.
@@ -96,6 +99,7 @@ impl Homem {
                 coragem: traco(&mut s),
             },
             equipamento: Equipamento::infantaria_generica(),
+            amigos: Vec::new(),
         }
     }
 }

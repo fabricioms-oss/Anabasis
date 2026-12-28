@@ -12,10 +12,12 @@
 
 pub mod corpo;
 mod grade;
+pub mod mente;
 
 use corpo::*;
 use ficha::Homem;
 use grade::{Grade, CELULA};
+use mente::{Campo, Pensamento};
 #[cfg(feature = "paralelo")]
 use rayon::prelude::*;
 
@@ -59,6 +61,7 @@ struct Novo {
     pressao: f32,
     parede: f32,
     compressao: f32,
+    uso: f32,
     carga_peito: f32,
     falta_ar: f32,
     deseq: f32,
@@ -99,7 +102,20 @@ pub struct Batalha {
     pub compressao: Vec<f32>,
     deseq: Vec<f32>,
     tempo_livre: Vec<f32>,
-    // Vontade, provisória até a 1c.
+    /// Medo de 0 a 1 e se está fugindo (1c).
+    pub medo: Vec<f32>,
+    pub fuga: Vec<u8>,
+    /// Cansaço de 0 a 1 e fração da força disponível das pernas usada no último subpasso.
+    pub cansaco: Vec<f32>,
+    uso_perna: Vec<f32>,
+    /// Ordem recebida (do cenário, até a etapa 2): para onde e com que esforço, e se empurra.
+    pub ordem_vx: Vec<f32>,
+    pub ordem_vy: Vec<f32>,
+    pub ordem_esforco: Vec<f32>,
+    pub ordem_empurra: Vec<bool>,
+    /// Índices dos amigos na batalha (u32::MAX = vazio).
+    amigos: Vec<[u32; 4]>,
+    // Vontade do momento: sai da mente (1c) ou, sem mente, é a própria ordem.
     pub alvo_vx: Vec<f32>,
     pub alvo_vy: Vec<f32>,
     pub esforco: Vec<f32>,
@@ -113,19 +129,23 @@ pub struct Batalha {
     perna: Vec<f32>,
     altura: Vec<f32>,
     pub paredes: Vec<Parede>,
-    /// Liga queda e sufocamento (desligado só no teste de transmissão da força).
+    /// Liga queda, sufocamento e cansaço (desligado só no teste de transmissão da força).
     pub fisiologia: bool,
+    /// Liga a mente (1c). Desligada, a vontade é a ordem do cenário (testes da 1b).
+    pub mente: bool,
     /// Comprimento do campo em y quando periódico (0 = não é).
     pub periodo_y: f32,
     grade: Grade,
     grade_caidos: Grade,
     lista_caidos: Vec<u32>,
+    campo: Campo,
+    pensamentos: Vec<Pensamento>,
     novo: Vec<Novo>,
 }
 
 impl Batalha {
     fn vazia(semente: u64) -> Self {
-        Batalha { semente, fisiologia: true, ..Default::default() }
+        Batalha { semente, fisiologia: true, mente: true, ..Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -158,9 +178,18 @@ impl Batalha {
             &mut self.compressao,
             &mut self.deseq,
             &mut self.tempo_livre,
+            &mut self.medo,
+            &mut self.cansaco,
+            &mut self.uso_perna,
         ] {
             v.push(0.0);
         }
+        self.fuga.push(0);
+        self.amigos.push([u32::MAX; 4]);
+        self.ordem_vx.push(alvo.0);
+        self.ordem_vy.push(alvo.1);
+        self.ordem_esforco.push(esforco);
+        self.ordem_empurra.push(empurra);
         self.alvo_vx.push(alvo.0);
         self.alvo_vy.push(alvo.1);
         self.esforco.push(esforco);
@@ -185,6 +214,50 @@ impl Batalha {
             let y = -s * (10.0 + fila * espaco);
             b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
         }
+        b.fazer_amigos(por_lado, largura);
+        b
+    }
+
+    /// Laços nascem na formação: cada vizinho de fila ou de coluna vira amigo com chance de 60%
+    /// (estimativa). Guardados na ficha (ids) e aqui (índices).
+    fn fazer_amigos(&mut self, por_lado: usize, largura: usize) {
+        for i in 0..self.homens() {
+            let base = if i < por_lado { 0 } else { por_lado };
+            let k = i - base;
+            let (col, fila) = (k % largura, k / largura);
+            let mut s = ficha::sorteio::Sorteio::novo(self.semente ^ 0xA5A5_0000 ^ i as u64);
+            let mut n = 0;
+            let candidatos = [
+                (col.wrapping_sub(1), fila),
+                (col + 1, fila),
+                (col, fila.wrapping_sub(1)),
+                (col, fila + 1),
+            ];
+            for (c, f) in candidatos {
+                let j = base + f * largura + c;
+                if c >= largura || f == usize::MAX || j >= base + por_lado || j >= self.homens() || s.unif() >= 0.6 {
+                    continue;
+                }
+                self.amigos[i][n] = j as u32;
+                let id = self.fichas[j].id;
+                self.fichas[i].amigos.push(id);
+                n += 1;
+            }
+        }
+    }
+
+    /// Bloco parado de `largura` × `fundo` homens, todos com a mesma disciplina, virados para +y.
+    /// Para o teste de contágio do medo.
+    pub fn bloco(largura: usize, fundo: usize, semente: u64, disciplina: f32) -> Self {
+        let mut b = Batalha::vazia(semente);
+        let espaco = 0.9;
+        for k in 0..largura * fundo {
+            let mut f = Homem::gerar(k as u64, semente);
+            f.tracos.disciplina = disciplina;
+            let (col, fila) = ((k % largura) as f32, (k / largura) as f32);
+            b.por(f, (col - largura as f32 / 2.0) * espaco, -fila * espaco, (0.0, 1.0), 0, (0.0, 0.0), 0.3, false);
+        }
+        b.fazer_amigos(largura * fundo, largura);
         b
     }
 
@@ -199,6 +272,7 @@ impl Batalha {
                 Parede { px: -meia, py: 0.0, nx: 1.0, ny: 0.0, medida: false },
                 Parede { px: meia, py: 0.0, nx: -1.0, ny: 0.0, medida: false },
             ],
+            mente: false,
             ..Batalha::vazia(semente)
         };
         for f in 0..fileiras {
@@ -228,6 +302,7 @@ impl Batalha {
                 Parede { px: meia, py: 0.0, nx: -1.0, ny: 0.0, medida: false },
             ],
             periodo_y: comprimento,
+            mente: false,
             ..Batalha::vazia(semente)
         };
         for k in 0..faixas {
@@ -246,23 +321,56 @@ impl Batalha {
     }
 
     /// Avança um passo (SUBPASSOS subpassos). Usa o conjunto de núcleos ativo do rayon.
+    fn montar_caidos(&mut self) {
+        self.lista_caidos.clear();
+        for i in 0..self.homens() {
+            if self.postura[i] == CAIDO {
+                self.lista_caidos.push(i as u32);
+            }
+        }
+        if self.lista_caidos.is_empty() {
+            self.grade_caidos.montar(&[], &[], &[], CELULA_CAIDOS, 0.0);
+        } else {
+            let lista = std::mem::take(&mut self.lista_caidos);
+            self.grade_caidos.montar(&self.x, &self.y, &lista, CELULA_CAIDOS, self.periodo_y);
+            self.lista_caidos = lista;
+        }
+    }
+
+    /// Cada homem pensa (medo, fuga, para onde e com quanto esforço) lendo o passo anterior.
+    fn pensar_todos(&mut self) {
+        let mut campo = std::mem::take(&mut self.campo);
+        campo.montar(self);
+        self.campo = campo;
+        let mut ps = std::mem::take(&mut self.pensamentos);
+        let b = &*self;
+        #[cfg(feature = "paralelo")]
+        (0..b.homens()).into_par_iter().map(|i| b.pensar(i)).collect_into_vec(&mut ps);
+        #[cfg(not(feature = "paralelo"))]
+        {
+            ps.clear();
+            ps.extend((0..b.homens()).map(|i| b.pensar(i)));
+        }
+        for (i, p) in ps.iter().enumerate() {
+            self.alvo_vx[i] = p.alvo_vx;
+            self.alvo_vy[i] = p.alvo_vy;
+            self.esforco[i] = p.esforco;
+            self.empurra[i] = p.empurra;
+            self.medo[i] = p.medo;
+            self.fuga[i] = p.fuga;
+        }
+        self.pensamentos = ps;
+    }
+
     pub fn passo(&mut self) {
         self.grade.montar(&self.x, &self.y, &[], CELULA, self.periodo_y);
+        if self.mente {
+            self.montar_caidos();
+            self.pensar_todos();
+        }
         let mut novo = std::mem::take(&mut self.novo);
         for sub in 0..SUBPASSOS {
-            self.lista_caidos.clear();
-            for i in 0..self.homens() {
-                if self.postura[i] == CAIDO {
-                    self.lista_caidos.push(i as u32);
-                }
-            }
-            if self.lista_caidos.is_empty() {
-                self.grade_caidos.montar(&[], &[], &[], CELULA_CAIDOS, 0.0);
-            } else {
-                let lista = std::mem::take(&mut self.lista_caidos);
-                self.grade_caidos.montar(&self.x, &self.y, &lista, CELULA_CAIDOS, self.periodo_y);
-                self.lista_caidos = lista;
-            }
+            self.montar_caidos();
             let b = &*self;
             #[cfg(feature = "paralelo")]
             (0..b.homens()).into_par_iter().map(|i| b.calcular(i, sub)).collect_into_vec(&mut novo);
@@ -293,9 +401,15 @@ impl Batalha {
                 self.postura[i] = s.postura;
                 self.condicao[i] = s.condicao;
                 self.motivo[i] = s.motivo;
+                self.uso_perna[i] = s.uso;
             }
         }
         self.novo = novo;
+        if self.fisiologia {
+            for i in 0..self.homens() {
+                self.cansaco[i] = mente::cansar(self.cansaco[i], self.uso_perna[i], self.postura[i] == EM_PE);
+            }
+        }
         self.passo += 1;
     }
 
@@ -510,6 +624,7 @@ impl Batalha {
         // Desmaiado ou morto em pé: os pés só seguram pelo atrito.
         let m = self.massa[i];
         let consciente = self.condicao[i] == CONSCIENTE;
+        let perna = self.perna[i] * (1.0 - mente::PERDA_MAX * self.cansaco[i]);
         let (alvo, lim) = if consciente {
             let mut alvo = (ax_d, ay_d);
             if !self.empurra[i] && livre < f32::MAX {
@@ -518,7 +633,7 @@ impl Batalha {
                     alvo = (ux * teto, uy * teto);
                 }
             }
-            (alvo, self.esforco[i] * self.perna[i])
+            (alvo, self.esforco[i] * perna)
         } else {
             ((0.0, 0.0), ATRITO_CHAO * m * G)
         };
@@ -532,6 +647,7 @@ impl Batalha {
         };
         gx_t += px;
         gy_t += py;
+        let uso = if consciente && perna > 0.0 { (px * px + py * py).sqrt() / perna } else { 0.0 };
         if consciente && vd > 1e-6 {
             // Giro: virar para onde quer andar.
             let seno = fxi * uy - fyi * ux;
@@ -555,7 +671,7 @@ impl Batalha {
 
             // Equilíbrio: o empurrão que sobra depois do que as pernas seguram.
             let fext = (ext_x * ext_x + ext_y * ext_y).sqrt();
-            let segura = if consciente { self.perna[i] } else { 0.0 };
+            let segura = if consciente { perna } else { 0.0 };
             let sobra = fext - segura;
             let mut excesso = 0.0;
             if sobra > 0.0 {
@@ -649,6 +765,7 @@ impl Batalha {
             carga_peito,
             falta_ar,
             deseq,
+            uso,
             tempo_livre: 0.0,
             postura: EM_PE,
             condicao,
@@ -663,14 +780,14 @@ impl Batalha {
             h ^= b as u64;
             h = h.wrapping_mul(0x0100_0000_01b3);
         };
-        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar] {
+        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar, &self.medo, &self.cansaco] {
             for f in v.iter() {
                 for b in f.to_bits().to_le_bytes() {
                     mistura(b);
                 }
             }
         }
-        for v in [&self.postura, &self.condicao] {
+        for v in [&self.postura, &self.condicao, &self.fuga] {
             for &b in v.iter() {
                 mistura(b);
             }
@@ -682,6 +799,11 @@ impl Batalha {
         (0..self.homens())
             .map(|i| (self.vx[i] * self.vx[i] + self.vy[i] * self.vy[i]).sqrt())
             .fold(0.0, f32::max)
+    }
+
+    /// Quantos estão fugindo.
+    pub fn fugindo(&self) -> usize {
+        self.fuga.iter().filter(|&&f| f != 0).count()
     }
 
     /// Quantos estão caídos, desmaiados e mortos.
@@ -845,4 +967,79 @@ mod testes {
         let (_, desmaiados, mortos) = funda.contagem;
         assert!(desmaiados + mortos >= 6, "50 fileiras: a frente deveria ceder");
     }
+
+    #[test]
+    fn mente_evita_o_domino() {
+        let sem = medir_cena(4000, 20, 20, false)[0].1;
+        let com = medir_cena(4000, 20, 20, true)[0].1;
+        assert!(com * 4 < sem, "caídos com mente {com}, sem mente {sem}");
+    }
+
+    #[test]
+    fn disciplina_segura_o_contagio() {
+        let baixa = medir_contagio(0.1, 1415);
+        let alta = medir_contagio(0.9, 1415);
+        assert!(baixa > alta + 20, "fugiram {baixa} com disciplina baixa e {alta} com alta");
+    }
+
+    #[test]
+    fn cansaco_segue_rohmert() {
+        let serie = medir_cansaco(15);
+        let pico = serie.iter().copied().fold(0.0, f32::max);
+        let metade = serie.iter().position(|&f| f < 0.5 * pico).expect("força deveria cair") + 1;
+        assert!((3..=8).contains(&metade), "força caiu à metade em {metade} s");
+    }
+}
+
+/// Contágio: num bloco parado de 30 × 20, os 24 homens do canto de trás à esquerda começam em pânico.
+/// Devolve quantos chegaram a fugir em 20 s.
+pub fn medir_contagio(disciplina: f32, semente: u64) -> usize {
+    let (largura, fundo) = (30, 20);
+    let mut b = Batalha::bloco(largura, fundo, semente, disciplina);
+    for fila in fundo - 4..fundo {
+        for col in 0..6 {
+            let i = fila * largura + col;
+            b.medo[i] = 1.0;
+            b.fuga[i] = 1;
+        }
+    }
+    let mut fugiu = vec![false; b.homens()];
+    for _ in 0..(20 * HZ) {
+        b.passo();
+        for (i, f) in b.fuga.iter().enumerate() {
+            fugiu[i] |= *f != 0;
+        }
+    }
+    fugiu.iter().filter(|&&f| f).count()
+}
+
+/// Um homem empurrando uma parede com toda a força, sem mente: força na parede a cada segundo, N.
+pub fn medir_cansaco(segundos: usize) -> Vec<f32> {
+    let mut b = Batalha::coluna(1, 1, 1415, 1.0);
+    let mut serie = Vec::with_capacity(segundos);
+    for _ in 0..segundos {
+        for _ in 0..HZ {
+            b.passo();
+        }
+        serie.push(b.contra_parede[0]);
+    }
+    serie
+}
+
+/// Cena padrão: a cada `cada` segundos, (tempo, caídos, desmaiados, mortos, fugindo, medo médio, cansaço médio).
+pub fn medir_cena(homens: usize, segundos: usize, cada: usize, mente: bool) -> Vec<(usize, usize, usize, usize, usize, f32, f32)> {
+    let mut b = Batalha::nova(homens, 1415);
+    b.mente = mente;
+    let mut linhas = Vec::new();
+    for s in 1..=segundos {
+        for _ in 0..HZ {
+            b.passo();
+        }
+        if s % cada == 0 {
+            let (c, d, m) = b.contagem();
+            let n = b.homens() as f32;
+            linhas.push((s, c, d, m, b.fugindo(), b.medo.iter().sum::<f32>() / n, b.cansaco.iter().sum::<f32>() / n));
+        }
+    }
+    linhas
 }

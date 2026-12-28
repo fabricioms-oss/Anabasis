@@ -5,6 +5,7 @@
 //! Com argumentos: `bancada --homens 20000 --passos 300 --nucleos 4 --semente 1415`.
 //! `bancada --coluna`: coluna de 1 a 50 fileiras empurrando contra uma parede.
 //! `bancada --corredor`: velocidade × densidade num corredor, comparada com Weidmann.
+//! `bancada --mente`: cena padrão com e sem mente, contágio do medo e cansaço.
 
 use std::io::BufRead;
 
@@ -54,6 +55,22 @@ fn main() {
                 c.fileiras, c.forca_frente, c.primeiro_desmaio, caidos, desmaiados, mortos, c.fileiras * 6
             );
         }
+        return;
+    }
+
+    if args.iter().any(|a| a == "--mente") {
+        for mente in [false, true] {
+            for (t, c, d, m, f, medo, cans) in sim::medir_cena(20000, 60, 5, mente) {
+                println!("cena mente={mente} t={t}s caidos={c} desmaiados={d} mortos={m} fugindo={f} medo_medio={medo:.3} cansaco_medio={cans:.3}");
+            }
+        }
+        for disc in [0.1f32, 0.5, 0.9] {
+            println!("contagio disciplina={disc} fugiram={} de 600 (24 começaram)", sim::medir_contagio(disc, 1415));
+        }
+        let serie = sim::medir_cansaco(30);
+        let pico = serie.iter().copied().fold(0.0, f32::max);
+        let metade = serie.iter().position(|&f| f < 0.5 * pico).map(|s| s + 1);
+        println!("cansaco forca_por_segundo_N={:?} pico={pico:.0} cai_a_metade_em_s={metade:?}", serie.iter().map(|f| f.round() as i32).collect::<Vec<_>>());
         return;
     }
 

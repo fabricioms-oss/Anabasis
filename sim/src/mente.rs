@@ -1,0 +1,324 @@
+//! Mente no degrau 1 (1c): cansaço, medo, laços, percepção e vontade.
+//!
+//! Roda uma vez por passo de 30 Hz, antes dos subpassos do corpo. Cada homem lê só o estado do passo
+//! anterior e só o que está perto dele: os vizinhos imediatos (até 1,5 m), o inimigo mais próximo à
+//! frente (até cerca de 3 m, só quando há inimigo à vista) e um resumo do campo em células de 5 m.
+//! Nada aqui decide pelo exército; a fuga em massa, quando vem, nasce do contágio entre vizinhos.
+//!
+//! Os pesos do medo e os limites da vontade são estimativas, calibradas pelos testes desta etapa.
+//! Dor e raiva dependem de ferida (1d); confiança no capitão e no general depende de haver
+//! comandantes (etapa 2).
+
+use crate::corpo::CAIDO_RAIO;
+use crate::{Batalha, CAIDO, CONSCIENTE, DT, EM_PE};
+
+// ---------- Cansaço ----------
+
+/// Abaixo de 15% da força disponível o músculo não cansa (limite clássico da curva de Rohmert).
+pub const FRACAO_SEM_CANSACO: f32 = 0.15;
+
+/// Tempo que se aguenta a fração `f` da força máxima, em segundos. Curva de Rohmert (1960), na forma
+/// de ajuste usada em ergonomia: T(min) = −1,5 + 2,1/f − 0,6/f² + 0,1/f³ (100% ≈ 6 s, 50% ≈ 1,1 min,
+/// 15% ≈ 15 min). A metanálise de Frey-Law e Avin (2010) mostra que o tempo varia por articulação;
+/// a curva geral é estimativa para as pernas empurrando.
+pub fn resistencia_s(f: f32) -> f32 {
+    if f <= FRACAO_SEM_CANSACO {
+        return f32::MAX;
+    }
+    let f = f.min(1.0);
+    let t_min = -1.5 + 2.1 / f - 0.6 / (f * f) + 0.1 / (f * f * f);
+    (t_min * 60.0).max(1.0)
+}
+
+/// Cansaço 1 tira 70% da força das pernas. Estimativa.
+pub const PERDA_MAX: f32 = 0.7;
+/// Abaixo do limite, o cansaço some em cerca de 2 min. Estimativa.
+pub const RECUPERACAO_S: f32 = 120.0;
+
+// ---------- Medo ----------
+
+/// O medo sobe em cerca de 1 s e desce em cerca de 15 s. Estimativas.
+pub const MEDO_SOBE_S: f32 = 1.0;
+pub const MEDO_DESCE_S: f32 = 15.0;
+/// Pressão no peito acima de 300 N, por kN. Estimativa.
+pub const PESO_PRESSAO: f32 = 0.3;
+/// Fração dos vizinhos imediatos fugindo: o contágio. O pânico se espalha pelos vizinhos como
+/// contágio, somando o efeito de cada um que mostra medo (Cornes, Frank e Dorso 2018). Estimativa.
+pub const PESO_FUGA_PERTO: f32 = 2.0;
+/// Fração dos companheiros à vista (15 m) fugindo. Estimativa.
+pub const PESO_FUGA_VISTA: f32 = 0.8;
+/// Fração dos companheiros à vista caídos, desmaiados ou mortos. Estimativa.
+pub const PESO_QUEDA: f32 = 0.6;
+/// Inimigo a menos de 3 m. Estimativa.
+pub const PESO_INIMIGO: f32 = 0.15;
+/// Ser empurrado para trás, por m/s. Estimativa.
+pub const PESO_RECUO: f32 = 0.4;
+/// Menos de 5 companheiros à vista. Estimativa.
+pub const PESO_SOZINHO: f32 = 0.3;
+/// Cada amigo em pé a menos de 1,5 m tira isto do medo (até 3 amigos). Estimativa.
+pub const ALIVIO_AMIGO: f32 = 0.12;
+
+/// Medo acima do qual o homem foge: 0,45 com disciplina 0 até 0,9 com disciplina 1. Estimativa.
+pub fn limiar_fuga(disciplina: f32) -> f32 {
+    0.45 + 0.45 * disciplina
+}
+/// Para de fugir quando o medo cai abaixo de metade do limiar e não há inimigo à vista.
+pub const FIM_FUGA: f32 = 0.5;
+
+// ---------- Vontade ----------
+
+/// Correndo de armadura no meio de gente. Estimativa.
+pub const V_CORRIDA: f32 = 3.0;
+/// Freia a partir de 3 m do inimigo, até 0,4 m/s no contato. Estimativa.
+pub const DIST_FREIO: f32 = 3.0;
+pub const V_CONTATO: f32 = 0.4;
+/// Com alguém caído logo à frente, anda devagar e pisa com cuidado (abaixo do risco de tropeço).
+pub const V_CUIDADO: f32 = 0.4;
+pub const DIST_CUIDADO: f32 = 1.5;
+/// Raio dos vizinhos imediatos.
+pub const RAIO_PERTO: f32 = 1.5;
+/// Lado da célula do resumo do campo.
+pub const CELULA_CAMPO: f32 = 5.0;
+
+/// Resultado do pensamento de um homem num passo.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pensamento {
+    pub alvo_vx: f32,
+    pub alvo_vy: f32,
+    pub esforco: f32,
+    pub empurra: bool,
+    pub medo: f32,
+    pub fuga: u8,
+}
+
+/// Resumo de uma célula de 5 m para um lado.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Celula {
+    pub em_pe: u32,
+    pub caidos: u32,
+    pub fugindo: u32,
+    pub sx: f32,
+    pub sy: f32,
+}
+
+#[derive(Default)]
+pub(crate) struct Campo {
+    x0: f32,
+    y0: f32,
+    larg: usize,
+    alt: usize,
+    celulas: Vec<[Celula; 2]>,
+}
+
+impl Campo {
+    fn celula_de(&self, x: f32, y: f32) -> (usize, usize) {
+        let gx = (((x - self.x0) / CELULA_CAMPO).max(0.0) as usize).min(self.larg - 1);
+        let gy = (((y - self.y0) / CELULA_CAMPO).max(0.0) as usize).min(self.alt - 1);
+        (gx, gy)
+    }
+
+    /// Monta o resumo, em ordem de índice (determinístico).
+    pub fn montar(&mut self, b: &Batalha) {
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for i in 0..b.homens() {
+            x0 = x0.min(b.x[i]);
+            y0 = y0.min(b.y[i]);
+            x1 = x1.max(b.x[i]);
+            y1 = y1.max(b.y[i]);
+        }
+        if b.homens() == 0 {
+            (x0, y0, x1, y1) = (0.0, 0.0, 0.0, 0.0);
+        }
+        self.x0 = x0;
+        self.y0 = y0;
+        self.larg = ((x1 - x0) / CELULA_CAMPO) as usize + 1;
+        self.alt = ((y1 - y0) / CELULA_CAMPO) as usize + 1;
+        self.celulas.clear();
+        self.celulas.resize(self.larg * self.alt, [Celula::default(); 2]);
+        for i in 0..b.homens() {
+            let (gx, gy) = self.celula_de(b.x[i], b.y[i]);
+            let c = &mut self.celulas[gy * self.larg + gx][b.lado[i] as usize & 1];
+            if b.postura[i] == EM_PE && b.condicao[i] == CONSCIENTE {
+                c.em_pe += 1;
+                c.sx += b.x[i];
+                c.sy += b.y[i];
+                if b.fuga[i] != 0 {
+                    c.fugindo += 1;
+                }
+            } else {
+                c.caidos += 1;
+            }
+        }
+    }
+
+    /// Soma das 3 × 3 células em volta de (x, y), para os dois lados.
+    pub fn vista(&self, x: f32, y: f32) -> [Celula; 2] {
+        let mut v = [Celula::default(); 2];
+        if self.celulas.is_empty() {
+            return v;
+        }
+        let (cx, cy) = self.celula_de(x, y);
+        for gy in cy.saturating_sub(1)..=(cy + 1).min(self.alt - 1) {
+            for gx in cx.saturating_sub(1)..=(cx + 1).min(self.larg - 1) {
+                for (l, c) in self.celulas[gy * self.larg + gx].iter().enumerate() {
+                    v[l].em_pe += c.em_pe;
+                    v[l].caidos += c.caidos;
+                    v[l].fugindo += c.fugindo;
+                    v[l].sx += c.sx;
+                    v[l].sy += c.sy;
+                }
+            }
+        }
+        v
+    }
+}
+
+/// Cansaço novo do homem i depois de um passo, pela fração da força disponível que ele usou.
+pub(crate) fn cansar(cansaco: f32, uso: f32, em_pe: bool) -> f32 {
+    if uso > FRACAO_SEM_CANSACO && em_pe {
+        (cansaco + DT / resistencia_s(uso)).min(1.0)
+    } else {
+        (cansaco - DT / RECUPERACAO_S).max(0.0)
+    }
+}
+
+impl Batalha {
+    /// O que o homem i quer fazer neste passo.
+    pub(crate) fn pensar(&self, i: usize) -> Pensamento {
+        let mut p = Pensamento {
+            alvo_vx: 0.0,
+            alvo_vy: 0.0,
+            esforco: 0.0,
+            empurra: false,
+            medo: self.medo[i],
+            fuga: self.fuga[i],
+        };
+        if self.postura[i] == CAIDO || self.condicao[i] != CONSCIENTE {
+            p.fuga = 0;
+            return p;
+        }
+
+        let f = &self.fichas[i].tracos;
+        let lado = self.lado[i] as usize & 1;
+        let (xi, yi) = (self.x[i], self.y[i]);
+        let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
+        let v_ordem = (ox * ox + oy * oy).sqrt();
+        let (ux, uy) = if v_ordem > 1e-6 { (ox / v_ordem, oy / v_ordem) } else { (self.fx[i], self.fy[i]) };
+
+        // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
+        let (mut companheiros, mut fugindo) = (0u32, 0u32);
+        self.grade.vizinhos(xi, yi, 1, |j| {
+            if j == i || self.lado[j] != self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
+                return;
+            }
+            let (dx, dy) = self.rel(i, j);
+            if dx * dx + dy * dy < RAIO_PERTO * RAIO_PERTO {
+                companheiros += 1;
+                if self.fuga[j] != 0 {
+                    fugindo += 1;
+                }
+            }
+        });
+        let mut amigos = 0u32;
+        for &a in &self.amigos[i] {
+            if a == u32::MAX {
+                break;
+            }
+            let a = a as usize;
+            if self.postura[a] == EM_PE && self.condicao[a] == CONSCIENTE {
+                let (dx, dy) = self.rel(i, a);
+                if dx * dx + dy * dy < RAIO_PERTO * RAIO_PERTO {
+                    amigos += 1;
+                }
+            }
+        }
+
+        // O que se vê em volta (15 m).
+        let vista = self.campo.vista(xi, yi);
+        let (meus, deles) = (vista[lado], vista[1 - lado]);
+        let vistos = (meus.em_pe + meus.caidos).max(1) as f32;
+
+        // Inimigo mais perto à frente (só procura quando há inimigo à vista).
+        let mut dist_inimigo = f32::MAX;
+        if deles.em_pe > 0 {
+            self.grade.vizinhos(xi, yi, 3, |j| {
+                if self.lado[j] == self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
+                    return;
+                }
+                let (dx, dy) = self.rel(j, i);
+                if dx * ux + dy * uy > 0.0 {
+                    dist_inimigo = dist_inimigo.min((dx * dx + dy * dy).sqrt());
+                }
+            });
+        }
+
+        // Alguém caído logo à frente.
+        let mut caido_perto = false;
+        self.grade_caidos.vizinhos(xi, yi, 1, |k| {
+            if caido_perto {
+                return;
+            }
+            let (dx, dy) = self.rel(k, i);
+            let adiante = dx * ux + dy * uy;
+            let alc = DIST_CUIDADO + self.altura[k] * 0.5;
+            if adiante > -CAIDO_RAIO && dx * dx + dy * dy < alc * alc {
+                caido_perto = true;
+            }
+        });
+
+        // Medo: alvo pelas ameaças, puxado pela coragem; alívio dos amigos.
+        let recuo = (-(self.vx[i] * self.fx[i] + self.vy[i] * self.fy[i])).max(0.0);
+        let ameaca = PESO_PRESSAO * ((self.carga_peito[i] - 300.0).max(0.0) / 1000.0)
+            + PESO_FUGA_PERTO * (fugindo as f32 / companheiros.max(1) as f32)
+            + PESO_FUGA_VISTA * (meus.fugindo as f32 / meus.em_pe.max(1) as f32)
+            + PESO_QUEDA * (meus.caidos as f32 / vistos)
+            + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
+            + PESO_RECUO * recuo
+            + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 };
+        let alvo_medo = (ameaca * (1.3 - f.coragem) - ALIVIO_AMIGO * amigos.min(3) as f32).clamp(0.0, 1.0);
+        let tau = if alvo_medo > p.medo { MEDO_SOBE_S } else { MEDO_DESCE_S };
+        p.medo += (alvo_medo - p.medo) * (DT / tau).min(1.0);
+
+        // Fuga: entra acima do limiar; sai quando acalma e não vê inimigo.
+        let limiar = limiar_fuga(f.disciplina);
+        if p.fuga == 0 && p.medo > limiar {
+            p.fuga = 1;
+        } else if p.fuga != 0 && p.medo < FIM_FUGA * limiar && deles.em_pe == 0 {
+            p.fuga = 0;
+        }
+
+        if p.fuga != 0 {
+            // Corre para longe do inimigo que vê; sem inimigo à vista, para trás.
+            let (mut dx, mut dy) = (-ux, -uy);
+            if deles.em_pe > 0 {
+                let n = deles.em_pe as f32;
+                let (cx, cy) = (deles.sx / n, deles.sy / n);
+                let (ax, ay) = (xi - cx, yi - cy);
+                let d = (ax * ax + ay * ay).sqrt();
+                if d > 1e-3 {
+                    (dx, dy) = (ax / d, ay / d);
+                }
+            }
+            p.alvo_vx = dx * V_CORRIDA;
+            p.alvo_vy = dy * V_CORRIDA;
+            p.esforco = 1.0;
+            p.empurra = true;
+            return p;
+        }
+
+        // Segue a ordem: freia perto do inimigo e pisa com cuidado perto de caídos.
+        let mut v = v_ordem;
+        if dist_inimigo < DIST_FREIO {
+            v = v.min(V_CONTATO + (v_ordem - V_CONTATO).max(0.0) * (dist_inimigo / DIST_FREIO));
+        }
+        if caido_perto {
+            v = v.min(V_CUIDADO);
+        }
+        p.alvo_vx = ux * v;
+        p.alvo_vy = uy * v;
+        p.esforco = (self.ordem_esforco[i] * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
+            .clamp(0.0, 1.0);
+        p.empurra = self.ordem_empurra[i];
+        p
+    }
+}

@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico · 1d combate leve · 1f bateria e medição.
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve · 1f bateria e medição.
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -43,7 +43,7 @@ Detalhe, contradições e riscos em `PLANO.md`.
 
 ## Estrutura
 - `ficha/` — o homem fora da batalha (corpo, traços, equipamento). Salva e carrega em JSON com versão de formato. Fonte única das medidas do corpo para os três degraus.
-- `sim/` — batalha sem gráfico. Passo fixo de 30 Hz com 4 subpassos (120 Hz), semente, estado por grandeza (SoA), grade de vizinhos (`grade.rs`). Corpo de dois círculos com massa, giro, compressão em três trechos, amortecimento, atrito entre corpos e pernas de força limitada; números e fontes em `corpo.rs`. 1b.2: estado de cada homem (em pé ou caído; consciente, desmaiado ou morto; motivo), queda quando o empurrão passa do que pernas e passo seguram e não há apoio daquele lado, caído como corpo deitado que se pisa e em que se tropeça (grade própria), levantar, sufocamento por dose (pressão de frente e de trás no peito), andar respeitando o espaço à frente. Vontade (velocidade desejada, esforço, se empurra) ainda fixa por cenário.
+- `sim/` — batalha sem gráfico. Passo fixo de 30 Hz com 4 subpassos (120 Hz), semente, estado por grandeza (SoA), grade de vizinhos (`grade.rs`). Corpo de dois círculos com massa, giro, compressão em três trechos, amortecimento, atrito entre corpos e pernas de força limitada; números e fontes em `corpo.rs`. 1b.2: estado de cada homem (em pé ou caído; consciente, desmaiado ou morto; motivo), queda quando o empurrão passa do que pernas e passo seguram e não há apoio daquele lado, caído como corpo deitado que se pisa e em que se tropeça (grade própria), levantar, sufocamento por dose (pressão de frente e de trás no peito), andar respeitando o espaço à frente. 1c (`mente.rs`): cansaço pela curva de Rohmert, medo (pressão no peito, vizinhos fugindo, companheiros caídos à vista, inimigo perto, ser empurrado para trás, estar sozinho; amigos acalmam; coragem pesa), fuga acima de um limiar que sobe com a disciplina, freio perto do inimigo e cuidado perto de caídos; a ordem do cenário (até a etapa 2) fica separada da vontade. Percepção: vizinhos até 1,5 m, inimigo à frente até 3 m, resumo do campo em células de 5 m. Amigos nascem na formação e ficam na ficha (formato 2).
 - `bancada/` — sem tela, uma linha por medição. Sem argumentos: determinismo + 20 mil com 1, 4 e todos os núcleos.
 - `jogo/` — a batalha vista de cima, o mesmo código no Windows (`anabasis.exe`) e no navegador (WebGPU, sem paralelismo). `desenho.wgsl`: cada homem é um quadrado orientado desenhado por distância (ombros e cabeça em pé, corpo deitado caído; ponto cheio de longe). Roda: zoom; arrastar: mover; P: pressão no peito; R: recomeçar; sem pausa. Painel na página ou no título da janela.
 - `web/index.html` — página que carrega o jogo no navegador.
@@ -55,6 +55,7 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Bancada: `cargo run --release -p bancada -- --homens 20000 --passos 300 --nucleos 2`
 - Coluna contra a parede: `cargo run --release -p bancada -- --coluna` (só mecânica, depois com queda e sufocamento por 60 s).
 - Velocidade × densidade: `cargo run --release -p bancada -- --corredor` (comparada com Weidmann).
+- Mente: `cargo run --release -p bancada -- --mente` (cena padrão com e sem mente por 60 s, contágio por disciplina, cansaço).
 - Ver no navegador: https://fabricioms-oss.github.io/Anabasis/ (publicado sozinho a cada push no main pelo `pages.yml`; precisa do GitHub Pages ligado em Settings > Pages > Source: GitHub Actions, que a sessão na nuvem não consegue ligar).
 - Velocidade sem o Fabricio: o `windows.yml` roda a cada push e imprime a bancada (1 e 4 núcleos) no Windows do GitHub; ler com `gh run view ID -R fabricioms-oss/Anabasis --log | grep homens=`. Compara versões; não é o PC de meta. O .exe só é baixado pelo Fabricio no fim de cada etapa.
 - Gerar os .exe à mão: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
@@ -79,7 +80,13 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
 - 1e, desenho, no navegador do PC de meta (WebGPU, simulação num núcleo, sem paralelismo): aos 18,6 s, com 6938 caídos, passo de 24,6 ms (74% dos 33 ms) e desenho de 0,2 ms; o tempo do jogo ainda acompanha o real (18,6 s contra 18,8 s). No Windows do GitHub (bancada a cada push): 1 núcleo 5,63 / 11,22 ms; 4 núcleos 3,06 / 4,96 ms. A simulação não mudou (impressão digital 5714c915c1b52faf).
   - Visto na tela: sem freio nem desvio, quem vem atrás tropeça nos caídos e cai em fila, como dominó; aos 18,6 s são cerca de 6900 caídos (35%), iguais nos dois lados (3440 azuis, 3474 vermelhos aqui). É falta de vontade, não de física: a 1c precisa fazer o homem frear, firmar o corpo e desviar ou pisar com cuidado.
   - Limites: no navegador a simulação roda num núcleo; com mais caídos ou mais homens passa dos 33 ms e o tempo do jogo atrasa. Silhuetas provisórias, sem escudo nem lança.
-- Próximo: 1c.
+- 1c, mente e pânico. Nuvem, mesma cena, antes → depois (repetições variam até 30%): 1 núcleo 11,24 → 15,88 ms (p95 20,75 → 18,99); 2 núcleos 7,97 → 10,39 ms (p95 14,84 → 16,53). Cerca de 30 a 40% mais cara na mediana; o pico caiu porque quase ninguém cai. No navegador (um núcleo, 24,6 ms antes) deve passar dos 33 ms perto do choque: estimativa, falta medir.
+  - Cena padrão, caídos sem mente → com mente: 10 s 1689 → 0; 20 s 7765 → 181; 60 s 18845 → 1372. Com mente, aos 60 s: 307 desmaiados e 186 mortos por sufocamento na linha de choque, 556 fugindo, medo médio 0,15, cansaço médio 0,11.
+  - Contágio (bloco parado de 600, 24 começam em pânico num canto, 20 s): disciplina 0,1 → 92 fugiram; 0,5 → 33; 0,9 → 26.
+  - Cansaço (um homem empurrando a parede com tudo): 433 N no primeiro segundo, metade aos 5 s, 147 N (30%) a partir dos 6 s. Rohmert dá cerca de 6 s a 100% da força.
+  - Coluna viva com cansaço (desmaiados + mortos em 60 s): 10 fileiras 36 → 0; 20, 94 → 50; 50, 268 → 227. Quem cansa empurra menos.
+  - Limites: os pesos do medo, o limiar de fuga, as distâncias de freio e cuidado, a perda de força e a recuperação são estimativas (o contágio foi ajustado por este teste). A curva de Rohmert é geral, não das pernas. O contágio ainda se espalha pouco (no máximo 92 de 600). O cansaço pode estar tirando força demais do esmagamento: falta o peso do corpo inclinado de quem não empurra com as pernas. Dor e raiva esperam a ferida (1d); confiança no capitão espera os comandantes (etapa 2).
+- Próximo: 1d.
 
 ## Commits
 Terminar a mensagem de commit com:
