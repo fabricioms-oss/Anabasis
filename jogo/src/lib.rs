@@ -1,0 +1,524 @@
+//! Jogo: a batalha vista de cima, no Windows (`anabasis.exe`) e no navegador (WebGPU).
+//!
+//! 1e: 20 mil homens da cena padrão, cada um desenhado como silhueta plana provisória (ombros e
+//! cabeça em pé, corpo deitado quando caído). Cor por lado; desmaiado claro; morto escuro.
+//! Roda do mouse: zoom contínuo em volta do cursor. Arrastar: mover. P: pressão no peito. R: recomeçar.
+//! O tempo nunca para: não há pausa.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use web_time::Instant;
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle};
+use winit::keyboard::Key;
+use winit::window::{Window, WindowId};
+
+const VERSAO: &str = match option_env!("ANABASIS_VERSAO") {
+    Some(v) => v,
+    None => "local",
+};
+const HOMENS: usize = 20000;
+const SEMENTE: u64 = 1415;
+
+/// Dados de um homem para a placa de vídeo (24 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Inst {
+    pos: [f32; 2],
+    dir: [f32; 2],
+    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição.
+    estado: u32,
+    carga: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Camera {
+    centro: [f32; 2],
+    tela: [f32; 2],
+    escala: f32,
+    modo: u32,
+    _p: [u32; 2],
+}
+
+struct Gpu {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    placa: String,
+    pipeline: wgpu::RenderPipeline,
+    uniforme: wgpu::Buffer,
+    grupo: wgpu::BindGroup,
+    instancias: wgpu::Buffer,
+    capacidade: usize,
+}
+
+impl Gpu {
+    async fn nova(janela: Arc<Window>, tela: OwnedDisplayHandle) -> Result<Gpu, String> {
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(tela)));
+        let surface = instance.create_surface(janela.clone()).map_err(|e| format!("superfície: {e}"))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+                apply_limit_buckets: false,
+            })
+            .await
+            .map_err(|e| format!("placa de vídeo: {e}"))?;
+        let info = adapter.get_info();
+        let placa = format!("{} ({:?})", info.name, info.backend);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
+            .map_err(|e| format!("dispositivo: {e}"))?;
+        let caps = surface.get_capabilities(&adapter);
+        let tamanho = janela.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: caps.formats[0],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width: tamanho.width.max(1),
+            height: tamanho.height.max(1),
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("desenho"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("desenho.wgsl").into()),
+        });
+        let uniforme = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera"),
+            size: std::mem::size_of::<Camera>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout_grupo = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let grupo = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout_grupo,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforme.as_entire_binding() }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout_grupo)],
+            immediate_size: 0,
+        });
+        let atributos = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32, 3 => Float32];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("homens"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Inst>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &atributos,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: config.format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let capacidade = HOMENS;
+        let instancias = criar_instancias(&device, capacidade);
+        Ok(Gpu { surface, device, queue, config, placa, pipeline, uniforme, grupo, instancias, capacidade })
+    }
+
+    fn redimensionar(&mut self, largura: u32, altura: u32) {
+        if largura > 0 && altura > 0 {
+            self.config.width = largura;
+            self.config.height = altura;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    fn desenhar(&mut self, cam: &Camera, inst: &[Inst]) {
+        if inst.len() > self.capacidade {
+            self.capacidade = inst.len();
+            self.instancias = criar_instancias(&self.device, self.capacidade);
+        }
+        self.queue.write_buffer(&self.uniforme, 0, bytemuck::bytes_of(cam));
+        self.queue.write_buffer(&self.instancias, 0, bytemuck::cast_slice(inst));
+        let quadro = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(q) => q,
+            wgpu::CurrentSurfaceTexture::Suboptimal(q) => {
+                self.surface.configure(&self.device, &self.config);
+                q
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return;
+            }
+            _ => return,
+        };
+        let vista = quadro.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut cmd = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        {
+            let mut passe = cmd.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &vista,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.11, g: 0.13, b: 0.08, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            passe.set_pipeline(&self.pipeline);
+            passe.set_bind_group(0, &self.grupo, &[]);
+            passe.set_vertex_buffer(0, self.instancias.slice(..));
+            passe.draw(0..6, 0..inst.len() as u32);
+        }
+        self.queue.submit([cmd.finish()]);
+        self.queue.present(quadro);
+    }
+}
+
+fn criar_instancias(device: &wgpu::Device, n: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("homens"),
+        size: (n.max(1) * std::mem::size_of::<Inst>()) as u64,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+type Pronta = Result<Gpu, String>;
+/// No navegador a placa abre de forma assíncrona: o resultado espera aqui e um aviso vazio acorda o laço.
+type Espera = Rc<RefCell<Option<Pronta>>>;
+
+struct App {
+    janela: Option<Arc<Window>>,
+    gpu: Option<Gpu>,
+    #[allow(dead_code)]
+    proxy: EventLoopProxy<()>,
+    espera: Espera,
+    batalha: sim::Batalha,
+    acumulado: f32,
+    ultimo: Instant,
+    tempo_sim: f32,
+    tempo_real: f32,
+    centro: [f32; 2],
+    escala: f32,
+    ajustada: bool,
+    cursor: (f32, f32),
+    arrastando: bool,
+    modo: u32,
+    ms_passo: f32,
+    ms_quadro: f32,
+    hud_em: Instant,
+    inst: Vec<Inst>,
+}
+
+impl App {
+    fn nova(proxy: EventLoopProxy<()>) -> App {
+        App {
+            janela: None,
+            gpu: None,
+            proxy,
+            espera: Rc::new(RefCell::new(None)),
+            batalha: sim::Batalha::nova(HOMENS, SEMENTE),
+            acumulado: 0.0,
+            ultimo: Instant::now(),
+            tempo_sim: 0.0,
+            tempo_real: 0.0,
+            centro: [0.0, 0.0],
+            escala: 6.0,
+            ajustada: false,
+            cursor: (0.0, 0.0),
+            arrastando: false,
+            modo: 0,
+            ms_passo: 0.0,
+            ms_quadro: 0.0,
+            hud_em: Instant::now(),
+            inst: Vec::with_capacity(HOMENS),
+        }
+    }
+
+    fn tela(&self) -> (f32, f32) {
+        match &self.gpu {
+            Some(g) => (g.config.width as f32, g.config.height as f32),
+            None => (1.0, 1.0),
+        }
+    }
+
+    /// Ponto do campo (m) sob um ponto da tela (px).
+    fn no_campo(&self, sx: f32, sy: f32) -> [f32; 2] {
+        let (w, h) = self.tela();
+        [self.centro[0] + (sx - w * 0.5) / self.escala, self.centro[1] - (sy - h * 0.5) / self.escala]
+    }
+
+    fn recomecar(&mut self) {
+        self.batalha = sim::Batalha::nova(HOMENS, SEMENTE);
+        self.tempo_sim = 0.0;
+        self.tempo_real = 0.0;
+        self.acumulado = 0.0;
+    }
+
+    fn quadro(&mut self) {
+        let agora = Instant::now();
+        let dt = (agora - self.ultimo).as_secs_f32().min(0.1);
+        self.ultimo = agora;
+        self.acumulado += dt;
+        self.tempo_real += dt;
+        // Passo fixo: no máximo 2 passos por quadro; se a máquina não der conta, o tempo do jogo
+        // anda mais devagar que o real, mas nunca para.
+        let mut passos = 0;
+        while self.acumulado >= sim::DT && passos < 2 {
+            let t = Instant::now();
+            self.batalha.passo();
+            let ms = t.elapsed().as_secs_f32() * 1000.0;
+            self.ms_passo = if self.ms_passo == 0.0 { ms } else { self.ms_passo * 0.95 + ms * 0.05 };
+            self.acumulado -= sim::DT;
+            self.tempo_sim += sim::DT;
+            passos += 1;
+        }
+        if self.acumulado > sim::DT {
+            self.acumulado = 0.0;
+        }
+
+        let b = &self.batalha;
+        self.inst.clear();
+        for i in 0..b.homens() {
+            self.inst.push(Inst {
+                pos: [b.x[i], b.y[i]],
+                dir: [b.fx[i], b.fy[i]],
+                estado: b.lado[i] as u32 | (b.postura[i] as u32) << 2 | (b.condicao[i] as u32) << 3,
+                carga: b.carga_peito[i],
+            });
+        }
+        let (w, h) = self.tela();
+        let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: self.modo, _p: [0, 0] };
+        let t = Instant::now();
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.desenhar(&cam, &self.inst);
+        }
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        self.ms_quadro = self.ms_quadro * 0.95 + ms * 0.05;
+
+        if self.hud_em.elapsed().as_secs_f32() > 0.25 {
+            self.hud_em = Instant::now();
+            let (caidos, desmaiados, mortos) = self.batalha.contagem();
+            let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
+            let texto = format!(
+                "Anabasis {VERSAO} · {placa}\n\
+                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos}\n\
+                 passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
+                 roda: zoom · arrastar: mover · P: pressão no peito · R: recomeçar",
+                self.tempo_sim,
+                self.tempo_real,
+                self.batalha.homens(),
+                self.ms_passo,
+                self.ms_quadro,
+                100.0 / self.escala,
+                if self.modo == 0 { "lado e condição" } else { "pressão no peito" },
+            );
+            mostrar(self.janela.as_deref(), &texto);
+        }
+    }
+}
+
+/// Escreve o painel: na página, no quadro de texto; no Windows, no título da janela.
+fn mostrar(janela: Option<&Window>, texto: &str) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = janela;
+        if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("hud")) {
+            e.set_text_content(Some(texto));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(j) = janela {
+        j.set_title(&texto.lines().take(3).collect::<Vec<_>>().join(" | "));
+    }
+}
+
+impl ApplicationHandler<()> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.janela.is_some() {
+            return;
+        }
+        #[allow(unused_mut)]
+        let mut atributos = Window::default_attributes().with_title("Anabasis");
+        #[cfg(target_arch = "wasm32")]
+        {
+            use winit::platform::web::WindowAttributesExtWebSys;
+            atributos = atributos.with_append(true).with_prevent_default(true).with_focusable(true);
+        }
+        let janela = Arc::new(el.create_window(atributos).expect("janela"));
+        let tela = el.owned_display_handle();
+        self.janela = Some(janela.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            *self.espera.borrow_mut() = Some(pollster::block_on(Gpu::nova(janela, tela)));
+            self.user_event(el, ());
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = self.proxy.clone();
+            let espera = self.espera.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let pronta = Gpu::nova(janela, tela).await;
+                *espera.borrow_mut() = Some(pronta);
+                let _ = proxy.send_event(());
+            });
+        }
+    }
+
+    fn user_event(&mut self, _el: &ActiveEventLoop, _: ()) {
+        let Some(pronta) = self.espera.borrow_mut().take() else { return };
+        match pronta {
+            Ok(gpu) => {
+                println!("Anabasis {VERSAO}, placa: {}", gpu.placa);
+                self.gpu = Some(gpu);
+                if let Some(j) = &self.janela {
+                    let t = j.inner_size();
+                    if let Some(g) = self.gpu.as_mut() {
+                        g.redimensionar(t.width, t.height);
+                    }
+                    j.request_redraw();
+                }
+                self.ultimo = Instant::now();
+            }
+            Err(e) => {
+                let texto = format!(
+                    "Não deu para abrir a placa de vídeo: {e}\nNo navegador, use Chrome ou Edge atualizados (WebGPU)."
+                );
+                eprintln!("{texto}");
+                mostrar(self.janela.as_deref(), &texto);
+            }
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(t) => {
+                if let Some(g) = self.gpu.as_mut() {
+                    g.redimensionar(t.width, t.height);
+                }
+                if !self.ajustada && t.width > 0 {
+                    // Primeira vez: cabe a largura dos blocos (cerca de 180 m) com folga.
+                    self.escala = t.width as f32 / 200.0;
+                    self.ajustada = true;
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let (x, y) = (position.x as f32, position.y as f32);
+                if self.arrastando {
+                    self.centro[0] -= (x - self.cursor.0) / self.escala;
+                    self.centro[1] += (y - self.cursor.1) / self.escala;
+                }
+                self.cursor = (x, y);
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                self.arrastando = state == ElementState::Pressed;
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let linhas = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                let antes = self.no_campo(self.cursor.0, self.cursor.1);
+                self.escala = (self.escala * 1.15f32.powf(linhas)).clamp(0.5, 600.0);
+                let depois = self.no_campo(self.cursor.0, self.cursor.1);
+                self.centro[0] += antes[0] - depois[0];
+                self.centro[1] += antes[1] - depois[1];
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if let Key::Character(c) = &event.logical_key {
+                    match c.as_str() {
+                        "r" | "R" => self.recomecar(),
+                        "p" | "P" => self.modo = 1 - self.modo,
+                        _ => {}
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                self.quadro();
+                if let Some(j) = &self.janela {
+                    j.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Abre a janela (Windows) ou o quadro na página (navegador) e roda até fechar.
+pub fn rodar() {
+    #[cfg(target_arch = "wasm32")]
+    std::panic::set_hook(Box::new(|info| {
+        mostrar(None, &format!("Erro: {info}"));
+    }));
+    let el = EventLoop::<()>::with_user_event().build().expect("laço de eventos");
+    let app = App::nova(el.create_proxy());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut app = app;
+        el.run_app(&mut app).expect("execução");
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys;
+        el.spawn_app(app);
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn inicio() {
+    rodar();
+}
+
+#[cfg(test)]
+mod testes {
+    #[test]
+    fn shader_valido() {
+        let modulo = naga::front::wgsl::parse_str(include_str!("desenho.wgsl")).expect("WGSL");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&modulo)
+            .expect("validação");
+    }
+}

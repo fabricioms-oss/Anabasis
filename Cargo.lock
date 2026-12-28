@@ -663,7 +663,14 @@ dependencies = [
 name = "jogo"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "naga",
  "pollster",
+ "sim",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

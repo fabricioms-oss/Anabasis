@@ -16,6 +16,7 @@ mod grade;
 use corpo::*;
 use ficha::Homem;
 use grade::{Grade, CELULA};
+#[cfg(feature = "paralelo")]
 use rayon::prelude::*;
 
 /// Passos por segundo da simulação.
@@ -263,7 +264,13 @@ impl Batalha {
                 self.lista_caidos = lista;
             }
             let b = &*self;
+            #[cfg(feature = "paralelo")]
             (0..b.homens()).into_par_iter().map(|i| b.calcular(i, sub)).collect_into_vec(&mut novo);
+            #[cfg(not(feature = "paralelo"))]
+            {
+                novo.clear();
+                novo.extend((0..b.homens()).map(|i| b.calcular(i, sub)));
+            }
             for (i, s) in novo.iter().enumerate() {
                 self.x[i] = s.x;
                 self.y[i] = if self.periodo_y > 0.0 {
@@ -703,6 +710,7 @@ fn respirar(condicao: u8, motivo: u8, falta_ar: f32, carga: f32) -> (u8, u8, f32
 }
 
 /// Roda `passos` passos com `nucleos` núcleos e devolve a impressão digital.
+#[cfg(feature = "paralelo")]
 pub fn rodar(homens: usize, passos: u64, nucleos: usize, semente: u64) -> u64 {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
     pool.install(|| {
@@ -715,6 +723,7 @@ pub fn rodar(homens: usize, passos: u64, nucleos: usize, semente: u64) -> u64 {
 }
 
 /// Como `rodar`, mas devolve também o tempo de cada passo em ms e a contagem final.
+#[cfg(feature = "paralelo")]
 pub fn medir(homens: usize, passos: u64, nucleos: usize, semente: u64) -> (Vec<f64>, u64, (usize, usize, usize)) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
     pool.install(|| {
@@ -801,7 +810,7 @@ pub fn weidmann(densidade: f32) -> f32 {
     (1.34 * (1.0 - (-1.913 * (1.0 / d - 1.0 / 5.4)).exp())) as f32
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "paralelo"))]
 mod testes {
     use super::*;
 

@@ -42,7 +42,7 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
   - densidade máxima e esmagamento.
 - **1c. Mente e pânico.** Medo, cansaço, dor, disciplina, coragem, laços com vizinhos e confiança (traços estáveis na `ficha`, estado do momento na `sim`). Percepção local: vizinho caindo ou fugindo, inimigo no flanco, grito. Fugir é decisão de cada um. Teste: a fuga começa num ponto e se espalha sem regra geral; com disciplina alta, se espalha menos.
 - **1d. Combate leve.** A arma precisa de setor livre e pode acertar amigo. Ferida por região do corpo, no mesmo formato que o degrau 3 vai usar. Tabela arma × armadura provisória, marcada como estimativa até a etapa 4. Ação de cada homem guardada (risco 5).
-- **1e. Desenho.** 30 mil silhuetas planas provisórias, zoom contínuo, cor por lado, camadas de diagnóstico (pressão e medo). Passo da simulação independente do quadro. Primeira versão para assistir; sem ordens do jogador.
+- **1e. Desenho** (feita antes da 1c e da 1d, a pedido do Fabricio, para ver o que existe; também no navegador). 30 mil silhuetas planas provisórias, zoom contínuo, cor por lado, camadas de diagnóstico (pressão e medo). Passo da simulação independente do quadro. Primeira versão para assistir; sem ordens do jogador.
 - **1f. Bateria e medição.**
   - exércitos iguais ≈ 50/50 em várias sementes;
   - coluna funda contra rasa, e o inverso (sem profundidade o resultado tem que mudar);

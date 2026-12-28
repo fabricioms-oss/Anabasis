@@ -3,6 +3,11 @@ name = "sim"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Divide o cálculo entre núcleos. Desligado no navegador, que roda num núcleo só.
+default = ["paralelo"]
+paralelo = ["dep:rayon"]
+
 [dependencies]
 ficha = { version = "0.1.0", path = "../ficha" }
-rayon = "1.12.0"
+rayon = { version = "1.12.0", optional = true }

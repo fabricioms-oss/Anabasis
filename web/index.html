@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anabasis</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1c2114; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+  #hud { position: fixed; left: 8px; top: 6px; font: 13px/1.45 system-ui, sans-serif; color: #e8e6df;
+         background: rgba(0, 0, 0, .5); padding: 5px 9px; border-radius: 4px; pointer-events: none; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="hud">Carregando…</div>
+<script type="module">
+  if (!navigator.gpu) {
+    document.getElementById('hud').textContent = 'Este navegador não tem WebGPU. Use Chrome ou Edge atualizados.';
+  } else {
+    import('./jogo.js').then(m => m.default()).catch(e => {
+      document.getElementById('hud').textContent = 'Erro ao carregar: ' + e;
+    });
+  }
+</script>
+</body>
+</html>

@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1c mente e pânico · 1d combate leve · 1e desenho · 1f bateria e medição.
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (adiantada, a pedido: ver antes de seguir) · 1c mente e pânico · 1d combate leve · 1f bateria e medição.
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -45,7 +45,8 @@ Detalhe, contradições e riscos em `PLANO.md`.
 - `ficha/` — o homem fora da batalha (corpo, traços, equipamento). Salva e carrega em JSON com versão de formato. Fonte única das medidas do corpo para os três degraus.
 - `sim/` — batalha sem gráfico. Passo fixo de 30 Hz com 4 subpassos (120 Hz), semente, estado por grandeza (SoA), grade de vizinhos (`grade.rs`). Corpo de dois círculos com massa, giro, compressão em três trechos, amortecimento, atrito entre corpos e pernas de força limitada; números e fontes em `corpo.rs`. 1b.2: estado de cada homem (em pé ou caído; consciente, desmaiado ou morto; motivo), queda quando o empurrão passa do que pernas e passo seguram e não há apoio daquele lado, caído como corpo deitado que se pisa e em que se tropeça (grade própria), levantar, sufocamento por dose (pressão de frente e de trás no peito), andar respeitando o espaço à frente. Vontade (velocidade desejada, esforço, se empurra) ainda fixa por cenário.
 - `bancada/` — sem tela, uma linha por medição. Sem argumentos: determinismo + 20 mil com 1, 4 e todos os núcleos.
-- `jogo/` — janela wgpu (`anabasis.exe`). O título mostra a placa de vídeo.
+- `jogo/` — a batalha vista de cima, o mesmo código no Windows (`anabasis.exe`) e no navegador (WebGPU, sem paralelismo). `desenho.wgsl`: cada homem é um quadrado orientado desenhado por distância (ombros e cabeça em pé, corpo deitado caído; ponto cheio de longe). Roda: zoom; arrastar: mover; P: pressão no peito; R: recomeçar; sem pausa. Painel na página ou no título da janela.
+- `web/index.html` — página que carrega o jogo no navegador.
 
 Determinismo: cada homem calcula o próprio estado novo lendo só o passo anterior; vizinhos percorridos sempre na mesma ordem. Na simulação, nada de `ln`, `sin`, `exp` da biblioteca do sistema (diferem entre Windows e Linux): só + − × ÷ e raiz, ou o crate `libm`.
 
@@ -54,7 +55,9 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Bancada: `cargo run --release -p bancada -- --homens 20000 --passos 300 --nucleos 2`
 - Coluna contra a parede: `cargo run --release -p bancada -- --coluna` (só mecânica, depois com queda e sufocamento por 60 s).
 - Velocidade × densidade: `cargo run --release -p bancada -- --corredor` (comparada com Weidmann).
-- Gerar os .exe: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
+- Ver no navegador: https://fabricioms-oss.github.io/Anabasis/ (publicado sozinho a cada push no main pelo `pages.yml`; precisa do GitHub Pages ligado em Settings > Pages > Source: GitHub Actions, que a sessão na nuvem não consegue ligar).
+- Velocidade sem o Fabricio: o `windows.yml` roda a cada push e imprime a bancada (1 e 4 núcleos) no Windows do GitHub; ler com `gh run view ID -R fabricioms-oss/Anabasis --log | grep homens=`. Compara versões; não é o PC de meta. O .exe só é baixado pelo Fabricio no fim de cada etapa.
+- Gerar os .exe à mão: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
 - 1a: compilação no GitHub levou 3 min 12 s (primeira, sem cache); testes de determinismo passaram também no Windows.
 
 PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads), 32 GB, AMD Radeon RX 7700 XT (Vulkan).

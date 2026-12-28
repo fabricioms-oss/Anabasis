@@ -1,8 +1,9 @@
 name: windows
 
-# Gera anabasis.exe e bancada.exe quando uma versão é marcada (git tag v...) ou à mão pela aba Actions.
+# A cada push no main: testes, anabasis.exe, bancada.exe e uma medida da bancada no Windows do GitHub.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -25,6 +26,10 @@ jobs:
         run: cargo test --release -p ficha -p sim
       - name: Compilar
         run: cargo build --release -p jogo -p bancada
+      - name: Bancada (Windows do GitHub; compara versões, não é o PC de meta)
+        run: |
+          target/release/bancada.exe --homens 20000 --passos 300 --nucleos 1
+          target/release/bancada.exe --homens 20000 --passos 300 --nucleos 4
       - uses: actions/upload-artifact@v4
         with:
           name: anabasis-${{ github.ref_name }}
