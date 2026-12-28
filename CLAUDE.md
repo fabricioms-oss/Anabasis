@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade · 1c mente e pânico · 1d combate leve · 1e desenho · 1f bateria e medição.
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1c mente e pânico · 1d combate leve · 1e desenho · 1f bateria e medição.
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -43,7 +43,7 @@ Detalhe, contradições e riscos em `PLANO.md`.
 
 ## Estrutura
 - `ficha/` — o homem fora da batalha (corpo, traços, equipamento). Salva e carrega em JSON com versão de formato. Fonte única das medidas do corpo para os três degraus.
-- `sim/` — batalha sem gráfico. Passo fixo de 30 Hz com 4 subpassos (120 Hz), semente, estado por grandeza (SoA), grade de vizinhos (`grade.rs`). Corpo de dois círculos com massa, giro, compressão em três trechos, amortecimento, atrito entre corpos e pernas de força limitada; números e fontes em `corpo.rs`. Vontade (velocidade desejada e esforço) ainda fixa por cenário.
+- `sim/` — batalha sem gráfico. Passo fixo de 30 Hz com 4 subpassos (120 Hz), semente, estado por grandeza (SoA), grade de vizinhos (`grade.rs`). Corpo de dois círculos com massa, giro, compressão em três trechos, amortecimento, atrito entre corpos e pernas de força limitada; números e fontes em `corpo.rs`. 1b.2: estado de cada homem (em pé ou caído; consciente, desmaiado ou morto; motivo), queda quando o empurrão passa do que pernas e passo seguram e não há apoio daquele lado, caído como corpo deitado que se pisa e em que se tropeça (grade própria), levantar, sufocamento por dose (pressão de frente e de trás no peito), andar respeitando o espaço à frente. Vontade (velocidade desejada, esforço, se empurra) ainda fixa por cenário.
 - `bancada/` — sem tela, uma linha por medição. Sem argumentos: determinismo + 20 mil com 1, 4 e todos os núcleos.
 - `jogo/` — janela wgpu (`anabasis.exe`). O título mostra a placa de vídeo.
 
@@ -52,7 +52,8 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 ## Rodar
 - Testes: `cargo test --release -p ficha -p sim`
 - Bancada: `cargo run --release -p bancada -- --homens 20000 --passos 300 --nucleos 2`
-- Coluna contra a parede: `cargo run --release -p bancada -- --coluna` (uma linha por profundidade).
+- Coluna contra a parede: `cargo run --release -p bancada -- --coluna` (só mecânica, depois com queda e sufocamento por 60 s).
+- Velocidade × densidade: `cargo run --release -p bancada -- --corredor` (comparada com Weidmann).
 - Gerar os .exe: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
 - 1a: compilação no GitHub levou 3 min 12 s (primeira, sem cache); testes de determinismo passaram também no Windows.
 
@@ -67,7 +68,12 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
 - 1b.1, coluna de 6 de largura contra a parede, esforço máximo, 15 s: a força chega inteira à frente em todas as profundidades (razão força na parede / soma das pernas entre 0,996 e 1,006). 1 fileira 473 N, 10 fileiras 4574 N, 50 fileiras 23212 N por fila. Tempo até 90%: 0,07 s (1), 0,80 s (10), 2,0 s (20), 7,0 s (50). Compressão máxima 3,6 cm (1) a 9,3 cm (50).
   - Conferência: Fruin (1993) relata 4,5 kN com 6 a 7 pessoas empurrando; aqui 10 fileiras dão 4,6 kN. Cada homem empurra cerca de 473 N, limitado pelo atrito do pé (0,6 × peso), mais perto de Kroemer (≥ 490 N com pés apoiados) do que do pânico de Fruin (cerca de 690 N por pessoa).
   - Limites: com 20 e 50 fileiras o homem da frente aguenta 9 a 23 kN, muito acima do que mata (6,2 kN por 15 s); falta ele cair ou sufocar (1b.2). Paredes sem atrito. Com 10 a 50 fileiras a coluna ainda se acomoda devagar aos 15 s (até 0,08 m/s). Esforço e velocidade desejada são fixos por cenário até a 1c. Rigidez depois de 4 cm, amortecimento, atrito entre corpos e giro são estimativas.
-- Próximo: 1b.2.
+- 1b.2, queda, caído, sufocamento e andar em multidão. Nuvem, mesma cena, antes → depois (as repetições variam até 30%): 1 núcleo 6,45 → 9,45 ms (p95 9,52 → 15,11); 2 núcleos 4,34 → 7,47 ms (p95 6,11 → 11,97). O trecho mais caro é logo depois do choque, com os caídos. PC de meta: falta medir.
+  - Cena padrão: blocos que andam a 1,3 m/s um contra o outro sem frear derrubam 1680 de 20 mil (8%) nos 2 s de contato. Ninguém desmaia nem morre em 10 s. A mente (1c) precisa frear e firmar o corpo antes do choque.
+  - Coluna viva contra a parede, 60 s, esforço máximo (desmaiados + mortos): 1 fileira 0 de 6; 2, 0 de 12; 5, 0 de 30; 10, 36 de 60 (primeiro desmaio aos 14,3 s); 20, 94 de 120 (5,0 s); 50, 268 de 300 (4,0 s). Os da frente morrem em pé, presos entre a parede e os de trás, como nos relatos de esmagamento.
+  - Corredor periódico 4 × 20 m, só andando (velocidade sim / Weidmann, m/s): densidade 0,5: 1,34 / 1,30; 1,0: 1,14 / 1,06; 1,5: 0,81 / 0,81; 2,0: 0,62 / 0,60; 3,0: 0,32 / 0,34; 4,0: 0,14 / 0,16; 5,0: 0,00 / 0,04. Regra individual: quem anda mantém 0,5 s até o da frente, com 0,43 m de distância mínima (Johansson); quem empurra, não.
+  - Limites: na largada parada, o tranco derruba para trás parte da última fileira da coluna (2 de 12 com 2 fileiras, 7 de 30 com 5). A rigidez inicial (7 N/mm, medida no esterno) deve ser mole demais para corpo, escudo e braços contra outro corpo; revisar. Caídos não são arrastados nem empurrados e não somam peso uns sobre os outros. Falta a queda de quem empurra e perde o apoio da frente. Ângulos de queda, tolerância, apoio, tropeço, levantar, desmaio e recuperação são estimativas.
+- Próximo: 1c.
 
 ## Commits
 Terminar a mensagem de commit com:

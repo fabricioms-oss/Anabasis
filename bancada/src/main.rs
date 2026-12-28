@@ -4,6 +4,7 @@
 //! com 1, 4 e todos os núcleos, depois espera Enter.
 //! Com argumentos: `bancada --homens 20000 --passos 300 --nucleos 4 --semente 1415`.
 //! `bancada --coluna`: coluna de 1 a 50 fileiras empurrando contra uma parede.
+//! `bancada --corredor`: velocidade × densidade num corredor, comparada com Weidmann.
 
 use std::io::BufRead;
 
@@ -31,8 +32,9 @@ fn main() {
 
     if args.iter().any(|a| a == "--coluna") {
         // Coluna de 6 homens de largura contra uma parede, esforço máximo, 15 s.
+        // Primeiro só a mecânica (sem queda nem sufocamento), depois com o corpo vivo.
         for fileiras in [1, 2, 5, 10, 20, 50] {
-            let c = sim::medir_coluna(fileiras, 6, 1415, 1.0, 15.0);
+            let c = sim::medir_coluna(fileiras, 6, 1415, 1.0, 15.0, false);
             println!(
                 "coluna fileiras={} forca_frente_N={:.0} soma_pernas_N={:.0} razao={:.3} t90_s={:.2} vmax={:.3} compressao_max_cm={:.1}",
                 c.fileiras,
@@ -43,6 +45,23 @@ fn main() {
                 c.vmax,
                 c.compressao_max * 100.0
             );
+        }
+        for fileiras in [1, 2, 5, 10, 20, 50] {
+            let c = sim::medir_coluna(fileiras, 6, 1415, 1.0, 60.0, true);
+            let (caidos, desmaiados, mortos) = c.contagem;
+            println!(
+                "coluna_viva fileiras={} segundos=60 forca_frente_N={:.0} primeiro_desmaio_s={:.1} caidos={} desmaiados={} mortos={} de {}",
+                c.fileiras, c.forca_frente, c.primeiro_desmaio, caidos, desmaiados, mortos, c.fileiras * 6
+            );
+        }
+        return;
+    }
+
+    if args.iter().any(|a| a == "--corredor") {
+        // Corredor periódico 4 × 20 m, todos andando sem empurrar.
+        for d in [0.5f32, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0] {
+            let (real, v) = sim::medir_corredor(d, 1415);
+            println!("corredor densidade={real:.2} v_sim={v:.3} v_weidmann={:.3}", sim::weidmann(real));
         }
         return;
     }
@@ -62,13 +81,13 @@ fn main() {
 }
 
 fn linha(homens: usize, passos: u64, nucleos: usize, semente: u64) -> String {
-    let (ms, digital) = sim::medir(homens, passos, nucleos, semente);
+    let (ms, digital, (caidos, desmaiados, mortos)) = sim::medir(homens, passos, nucleos, semente);
     // Os 10 primeiros passos ficam de fora: incluem alocação de memória.
     let mut v: Vec<f64> = ms.iter().skip(10).copied().collect();
     v.sort_by(|a, b| a.total_cmp(b));
     let p = |q: usize| v[(v.len() * q / 100).min(v.len() - 1)];
     format!(
-        "homens={homens} passos={passos} nucleos={nucleos} ms_mediana={:.2} ms_p95={:.2} ms_max={:.2} digital={digital:016x}",
+        "homens={homens} passos={passos} nucleos={nucleos} ms_mediana={:.2} ms_p95={:.2} ms_max={:.2} caidos={caidos} desmaiados={desmaiados} mortos={mortos} digital={digital:016x}",
         p(50),
         p(95),
         v[v.len() - 1]

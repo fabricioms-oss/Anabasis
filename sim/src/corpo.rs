@@ -48,3 +48,69 @@ pub const TEMPO_PERNA: f32 = 0.1;
 pub const TORQUE_MAX: f32 = 60.0;
 pub const RIGIDEZ_GIRO: f32 = 60.0;
 pub const AMORTECIMENTO_GIRO: f32 = 15.0;
+
+// ---------- Equilíbrio e queda (1b.2) ----------
+
+/// Empurrão que sobra depois do que as pernas seguram, dividido pelo peso (tangente da inclinação
+/// equivalente), que um passo ainda salva. A ordem frente > lado > trás vem de Moglo e Smeesters (2005),
+/// que mediram o maior ângulo de inclinação recuperável com um passo nas quatro direções; os valores são
+/// estimativa (cerca de 27°, 20° e 15°). Sem passo, só com os pés no lugar, Hong e Robinovitch acharam
+/// perto de 9°.
+pub const EQ_FRENTE: f32 = 0.50;
+pub const EQ_LADO: f32 = 0.36;
+pub const EQ_TRAS: f32 = 0.27;
+/// Desmaiado ou morto não dá passo.
+pub const EQ_SEM_PERNA: f32 = 0.05;
+/// Excesso acumulado (tangente × segundo) até cair: cerca de 0,25 de excesso por 0,2 s, o tempo de reagir
+/// e dar o passo. Estimativa.
+pub const EQ_TOLERANCIA: f32 = 0.05;
+/// Ninguém cai para um lado onde está encostado em alguém ou numa parede que o segura com mais de 10% do
+/// peso dele. Em 2D não há tombo de verdade; isto faz o papel do corpo que apoia. Estimativa.
+pub const SUPORTE: f32 = 0.1;
+
+/// Caído: corpo deitado, raio do tronco no chão. Estimativa.
+pub const CAIDO_RAIO: f32 = 0.15;
+/// Tempo sem ninguém em cima para levantar, s. Estimativa.
+pub const LEVANTAR_S: f32 = 2.0;
+/// Tropeço ao andar por cima de um caído: chance por segundo a 1,3 m/s, só acima de 0,5 m/s. Estimativa.
+pub const TROPECO_TAXA: f32 = 0.5;
+pub const TROPECO_VMIN: f32 = 0.5;
+
+// ---------- Sufocamento (1b.2) ----------
+
+/// Abaixo disto o peito ainda respira. Estimativa entre a força que um homem de meia-idade deixa de
+/// conseguir resistir (242 N, citado pela UBC a partir de estudos biomecânicos) e a carga que voluntários
+/// acharam intolerável em poucos segundos (média 418 N, de 116 a 774 N, Hopkins et al.).
+pub const PEITO_MIN: f32 = 250.0;
+/// Tempo até a morte com força constante no peito: lei de potência pelos dois pontos citados por Still
+/// e pela UBC, 6227 N por 15 s e 1112 N por 4 a 6 min. Com expoente 1,75, 1112 N dá 5,1 min.
+pub const PEITO_REF: f32 = 6227.0;
+pub const T_REF: f32 = 15.0;
+
+/// Fração da dose letal acumulada por segundo. Expoente 1,75 feito só com raízes (determinístico).
+pub fn taxa_sufocamento(f: f32) -> f32 {
+    if f <= PEITO_MIN {
+        return 0.0;
+    }
+    let r = f / PEITO_REF;
+    let s = r.sqrt();
+    r * s * s.sqrt() / T_REF
+}
+
+/// Desmaio na metade da dose, acorda abaixo de 0,3, morte em 1. Recupera 1/60 da dose por segundo
+/// quando respira. Estimativas.
+pub const DESMAIO: f32 = 0.5;
+pub const ACORDA: f32 = 0.3;
+pub const RECUPERA: f32 = 1.0 / 60.0;
+/// Peso da pressão dos lados no peito. Relatos de esmagamento: quem foi comprimido de frente e de trás
+/// parou de respirar, quem foi comprimido dos lados escapou (Ngai et al., citado pela UNDRR). Estimativa.
+pub const LATERAL_PEITO: f32 = 0.3;
+
+// ---------- Andar em multidão (1b.2) ----------
+
+/// Quem só anda (não empurra) não pisa mais rápido do que o espaço à frente permite:
+/// velocidade ≤ (distância ao da frente − ESPACO_MIN) / T. T = 0,5 s é o tempo líquido constante entre
+/// pedestres que reproduz o diagrama de Weidmann com densidade máxima de 5,4 por m² (Johansson,
+/// arXiv 0908.3118). ESPACO_MIN = 1/√5,4 = 0,43 m é a distância entre centros nessa densidade máxima.
+pub const INTERVALO_T: f32 = 0.5;
+pub const ESPACO_MIN: f32 = 0.43;

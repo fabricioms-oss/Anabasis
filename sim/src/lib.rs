@@ -3,16 +3,19 @@
 //! Regra do determinismo: cada homem calcula o próprio estado novo lendo só o estado do subpasso
 //! anterior (nunca o novo de um vizinho), e os vizinhos são percorridos sempre na mesma ordem.
 //!
-//! 1b.1: cada homem é um corpo de dois círculos (ombros), com massa, giro, compressão com
-//! amortecimento, atrito entre corpos e pernas de força limitada. A vontade (para onde andar e com
-//! quanto esforço) ainda é fixa por cenário; a mente entra na 1c.
+//! 1b.1: corpo de dois círculos (ombros) com massa, giro, compressão com amortecimento, atrito entre
+//! corpos e pernas de força limitada.
+//! 1b.2: queda quando o empurrão passa do que as pernas e um passo seguram; caído vira corpo deitado
+//! que se pode pisar e em que se tropeça; sufocamento pela pressão no peito; quem só anda respeita o
+//! espaço livre à frente. A vontade (para onde andar, se empurra, com quanto esforço) ainda é fixa por
+//! cenário; a mente entra na 1c.
 
 pub mod corpo;
 mod grade;
 
 use corpo::*;
 use ficha::Homem;
-use grade::Grade;
+use grade::{Grade, CELULA};
 use rayon::prelude::*;
 
 /// Passos por segundo da simulação.
@@ -21,6 +24,16 @@ pub const HZ: u32 = 30;
 pub const SUBPASSOS: u32 = 4;
 pub const DT: f32 = 1.0 / HZ as f32;
 const H: f32 = DT / SUBPASSOS as f32;
+/// Célula da grade de caídos: alcance de um corpo deitado (meia altura + raio) mais o de quem pisa.
+const CELULA_CAIDOS: f32 = 1.3;
+
+pub const EM_PE: u8 = 0;
+pub const CAIDO: u8 = 1;
+pub const CONSCIENTE: u8 = 0;
+pub const DESMAIADO: u8 = 1;
+pub const MORTO: u8 = 2;
+pub const MOTIVO_NENHUM: u8 = 0;
+pub const MOTIVO_SUFOCADO: u8 = 1;
 
 /// Parede reta. O lado permitido é onde (p − ponto) · normal ≥ 0.
 #[derive(Clone, Copy)]
@@ -45,47 +58,77 @@ struct Novo {
     pressao: f32,
     parede: f32,
     compressao: f32,
+    carga_peito: f32,
+    falta_ar: f32,
+    deseq: f32,
+    tempo_livre: f32,
+    postura: u8,
+    condicao: u8,
+    motivo: u8,
 }
 
 #[derive(Default)]
 pub struct Batalha {
     pub passo: u64,
+    pub semente: u64,
     pub fichas: Vec<Homem>,
     // Estado de batalha, um vetor por grandeza (SoA).
     pub x: Vec<f32>,
     pub y: Vec<f32>,
     pub vx: Vec<f32>,
     pub vy: Vec<f32>,
-    /// Para onde o homem está virado (vetor de tamanho 1).
+    /// Em pé: para onde está virado. Caído: direção do corpo no chão, dos pés à cabeça.
     pub fx: Vec<f32>,
     pub fy: Vec<f32>,
     /// Velocidade de giro, rad/s.
     pub w: Vec<f32>,
     pub lado: Vec<u8>,
+    pub postura: Vec<u8>,
+    pub condicao: Vec<u8>,
+    pub motivo: Vec<u8>,
     /// Soma das forças de contato que o homem sofre, N (último subpasso).
     pub pressao: Vec<f32>,
+    /// Força que aperta o peito (frente contra trás, lados com peso menor, ou gente em cima), N.
+    pub carga_peito: Vec<f32>,
+    /// Fração da dose letal de sufocamento acumulada (1 = morte).
+    pub falta_ar: Vec<f32>,
     /// Força dele contra as paredes medidas, N (último subpasso).
     pub contra_parede: Vec<f32>,
     /// Maior compressão do corpo dele, m (último subpasso).
     pub compressao: Vec<f32>,
-    // Vontade, provisória até a 1c: velocidade desejada e esforço de 0 a 1.
+    deseq: Vec<f32>,
+    tempo_livre: Vec<f32>,
+    // Vontade, provisória até a 1c.
     pub alvo_vx: Vec<f32>,
     pub alvo_vy: Vec<f32>,
     pub esforco: Vec<f32>,
+    /// Empurra quem está à frente (luta) ou só anda respeitando o espaço livre.
+    pub empurra: Vec<bool>,
     // Derivados da ficha.
     massa: Vec<f32>,
     inercia: Vec<f32>,
     raio: Vec<f32>,
     ombro: Vec<f32>,
     perna: Vec<f32>,
+    altura: Vec<f32>,
     pub paredes: Vec<Parede>,
+    /// Liga queda e sufocamento (desligado só no teste de transmissão da força).
+    pub fisiologia: bool,
+    /// Comprimento do campo em y quando periódico (0 = não é).
+    pub periodo_y: f32,
     grade: Grade,
+    grade_caidos: Grade,
+    lista_caidos: Vec<u32>,
     novo: Vec<Novo>,
 }
 
 impl Batalha {
+    fn vazia(semente: u64) -> Self {
+        Batalha { semente, fisiologia: true, ..Default::default() }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    fn por(&mut self, f: Homem, x: f32, y: f32, frente: (f32, f32), lado: u8, alvo: (f32, f32), esforco: f32) {
+    fn por(&mut self, f: Homem, x: f32, y: f32, frente: (f32, f32), lado: u8, alvo: (f32, f32), esforco: f32, empurra: bool) {
         let m = f.massa_total_kg();
         let (a, b) = (f.corpo.ombros_m * 0.5, f.corpo.peito_m * 0.5);
         self.massa.push(m);
@@ -93,6 +136,7 @@ impl Batalha {
         self.raio.push(b);
         self.ombro.push((a - b).max(0.0));
         self.perna.push(forca_perna_max(f.tracos.forca).min(ATRITO_CHAO * m * G));
+        self.altura.push(f.corpo.altura_m);
         self.fichas.push(f);
         self.x.push(x);
         self.y.push(y);
@@ -102,21 +146,33 @@ impl Batalha {
         self.fy.push(frente.1);
         self.w.push(0.0);
         self.lado.push(lado);
-        self.pressao.push(0.0);
-        self.contra_parede.push(0.0);
-        self.compressao.push(0.0);
+        self.postura.push(EM_PE);
+        self.condicao.push(CONSCIENTE);
+        self.motivo.push(MOTIVO_NENHUM);
+        for v in [
+            &mut self.pressao,
+            &mut self.carga_peito,
+            &mut self.falta_ar,
+            &mut self.contra_parede,
+            &mut self.compressao,
+            &mut self.deseq,
+            &mut self.tempo_livre,
+        ] {
+            v.push(0.0);
+        }
         self.alvo_vx.push(alvo.0);
         self.alvo_vy.push(alvo.1);
         self.esforco.push(esforco);
+        self.empurra.push(empurra);
     }
 
     /// Dois blocos iguais frente a frente, 20 m entre as linhas (se encontram em cerca de 8 s).
-    /// Andam a 1,3 m/s com esforço 0,6.
+    /// Andam a 1,3 m/s e empurram com esforço 0,6.
     pub fn nova(homens: usize, semente: u64) -> Self {
         let por_lado = homens / 2;
         let largura = ((por_lado as f32).sqrt() * 2.0).ceil() as usize; // bloco mais largo que fundo
         let espaco = 0.9;
-        let mut b = Batalha::default();
+        let mut b = Batalha::vazia(semente);
         for i in 0..homens {
             let f = Homem::gerar(i as u64, semente);
             let lado = if i < por_lado { 0 } else { 1 };
@@ -126,7 +182,7 @@ impl Batalha {
             let x = (col - largura as f32 / 2.0) * espaco;
             let s = if lado == 0 { 1.0 } else { -1.0 };
             let y = -s * (10.0 + fila * espaco);
-            b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6);
+            b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
         }
         b
     }
@@ -142,14 +198,43 @@ impl Batalha {
                 Parede { px: -meia, py: 0.0, nx: 1.0, ny: 0.0, medida: false },
                 Parede { px: meia, py: 0.0, nx: -1.0, ny: 0.0, medida: false },
             ],
-            ..Default::default()
+            ..Batalha::vazia(semente)
         };
         for f in 0..fileiras {
             for k in 0..largura {
                 let id = (f * largura + k) as u64;
                 let x = (k as f32 - (largura as f32 - 1.0) * 0.5) * passo_lado;
                 let y = -(0.15 + 0.30 * f as f32);
-                b.por(Homem::gerar(id, semente), x, y, (0.0, 1.0), 0, (0.0, 1.3), esforco);
+                b.por(Homem::gerar(id, semente), x, y, (0.0, 1.0), 0, (0.0, 1.3), esforco, true);
+            }
+        }
+        b
+    }
+
+    /// Corredor periódico de 4 m × 20 m com `densidade` homens por m², todos andando a 1,34 m/s
+    /// (velocidade livre de Weidmann) sem empurrar. Espaçamento parecido nas duas direções, como numa
+    /// multidão livre, e não em filas.
+    pub fn corredor(densidade: f32, semente: u64) -> Self {
+        let (largura, comprimento) = (4.0f32, 20.0f32);
+        let faixas = ((largura * densidade.sqrt()).round() as usize).clamp(1, 8);
+        let passo_lado = largura / faixas as f32;
+        let por_faixa = ((densidade * largura * comprimento) / faixas as f32).round().max(1.0) as usize;
+        let espaco = comprimento / por_faixa as f32;
+        let meia = largura * 0.5;
+        let mut b = Batalha {
+            paredes: vec![
+                Parede { px: -meia, py: 0.0, nx: 1.0, ny: 0.0, medida: false },
+                Parede { px: meia, py: 0.0, nx: -1.0, ny: 0.0, medida: false },
+            ],
+            periodo_y: comprimento,
+            ..Batalha::vazia(semente)
+        };
+        for k in 0..faixas {
+            for f in 0..por_faixa {
+                let id = (k * por_faixa + f) as u64;
+                let x = -meia + passo_lado * (k as f32 + 0.5);
+                let y = espaco * (f as f32 + if k % 2 == 0 { 0.25 } else { 0.75 });
+                b.por(Homem::gerar(id, semente), x, y, (0.0, 1.0), 0, (0.0, 1.34), 1.0, false);
             }
         }
         b
@@ -161,14 +246,31 @@ impl Batalha {
 
     /// Avança um passo (SUBPASSOS subpassos). Usa o conjunto de núcleos ativo do rayon.
     pub fn passo(&mut self) {
-        self.grade.montar(&self.x, &self.y);
+        self.grade.montar(&self.x, &self.y, &[], CELULA, self.periodo_y);
         let mut novo = std::mem::take(&mut self.novo);
-        for _ in 0..SUBPASSOS {
+        for sub in 0..SUBPASSOS {
+            self.lista_caidos.clear();
+            for i in 0..self.homens() {
+                if self.postura[i] == CAIDO {
+                    self.lista_caidos.push(i as u32);
+                }
+            }
+            if self.lista_caidos.is_empty() {
+                self.grade_caidos.montar(&[], &[], &[], CELULA_CAIDOS, 0.0);
+            } else {
+                let lista = std::mem::take(&mut self.lista_caidos);
+                self.grade_caidos.montar(&self.x, &self.y, &lista, CELULA_CAIDOS, self.periodo_y);
+                self.lista_caidos = lista;
+            }
             let b = &*self;
-            (0..b.homens()).into_par_iter().map(|i| b.calcular(i)).collect_into_vec(&mut novo);
+            (0..b.homens()).into_par_iter().map(|i| b.calcular(i, sub)).collect_into_vec(&mut novo);
             for (i, s) in novo.iter().enumerate() {
                 self.x[i] = s.x;
-                self.y[i] = s.y;
+                self.y[i] = if self.periodo_y > 0.0 {
+                    s.y - self.periodo_y * (s.y / self.periodo_y).floor()
+                } else {
+                    s.y
+                };
                 self.vx[i] = s.vx;
                 self.vy[i] = s.vy;
                 self.fx[i] = s.fx;
@@ -177,41 +279,171 @@ impl Batalha {
                 self.pressao[i] = s.pressao;
                 self.contra_parede[i] = s.parede;
                 self.compressao[i] = s.compressao;
+                self.carga_peito[i] = s.carga_peito;
+                self.falta_ar[i] = s.falta_ar;
+                self.deseq[i] = s.deseq;
+                self.tempo_livre[i] = s.tempo_livre;
+                self.postura[i] = s.postura;
+                self.condicao[i] = s.condicao;
+                self.motivo[i] = s.motivo;
             }
         }
         self.novo = novo;
         self.passo += 1;
     }
 
-    fn circulos(&self, i: usize) -> [(f32, f32); 2] {
-        // Eixo dos ombros: perpendicular à frente.
-        let (sx, sy) = (self.fy[i] * self.ombro[i], -self.fx[i] * self.ombro[i]);
-        [(self.x[i] + sx, self.y[i] + sy), (self.x[i] - sx, self.y[i] - sy)]
+    /// Diferença de posição i − j, com a menor imagem quando o campo é periódico.
+    fn rel(&self, i: usize, j: usize) -> (f32, f32) {
+        let dx = self.x[i] - self.x[j];
+        let mut dy = self.y[i] - self.y[j];
+        if self.periodo_y > 0.0 {
+            dy -= self.periodo_y * (dy / self.periodo_y + 0.5).floor();
+        }
+        (dx, dy)
     }
 
-    fn calcular(&self, i: usize) -> Novo {
+    /// Os dois círculos do corpo em pé, com o centro em (cx, cy).
+    fn circulos(&self, i: usize, cx: f32, cy: f32) -> [(f32, f32); 2] {
+        let (sx, sy) = (self.fy[i] * self.ombro[i], -self.fx[i] * self.ombro[i]);
+        [(cx + sx, cy + sy), (cx - sx, cy - sy)]
+    }
+
+    /// Menor distância de (px, py) ao eixo do corpo deitado de k, com o centro em (cx, cy).
+    fn dist_deitado(&self, k: usize, cx: f32, cy: f32, px: f32, py: f32) -> f32 {
+        let meio = (self.altura[k] * 0.5 - CAIDO_RAIO).max(0.0);
+        let (ux, uy) = (self.fx[k], self.fy[k]);
+        let t = ((px - cx) * ux + (py - cy) * uy).clamp(-meio, meio);
+        let (qx, qy) = (cx + ux * t - px, cy + uy * t - py);
+        (qx * qx + qy * qy).sqrt()
+    }
+
+    /// Número de 0 a 1 sorteado de forma determinística por homem, passo e subpasso.
+    fn sorte(&self, i: usize, sub: u32) -> f32 {
+        let tempo = self.passo * SUBPASSOS as u64 + sub as u64;
+        let mut s = ficha::sorteio::Sorteio::novo(
+            self.semente ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (tempo << 20),
+        );
+        s.unif()
+    }
+
+    fn calcular(&self, i: usize, sub: u32) -> Novo {
+        if self.postura[i] == CAIDO {
+            self.calcular_caido(i)
+        } else {
+            self.calcular_em_pe(i, sub)
+        }
+    }
+
+    fn calcular_caido(&self, i: usize) -> Novo {
+        // Quem está em pé por cima pisa: cada um apoia cerca de metade do peso. Estimativa.
+        let mut carga = 0.0f32;
+        self.grade.vizinhos(self.x[i], self.y[i], 2, |j| {
+            if j == i || self.postura[j] != EM_PE {
+                return;
+            }
+            let (dx, dy) = self.rel(j, i);
+            let alc = self.altura[i] * 0.5 + self.ombro[j] + self.raio[j];
+            if dx * dx + dy * dy > alc * alc {
+                return;
+            }
+            let (cx, cy) = (self.x[i] + dx, self.y[i] + dy);
+            let em_cima = self
+                .circulos(j, cx, cy)
+                .iter()
+                .any(|c| self.dist_deitado(i, self.x[i], self.y[i], c.0, c.1) < CAIDO_RAIO + self.raio[j]);
+            if em_cima {
+                carga += 0.5 * self.massa[j] * G;
+            }
+        });
+        let (mut condicao, mut motivo, mut falta_ar) = (self.condicao[i], self.motivo[i], self.falta_ar[i]);
+        if self.fisiologia {
+            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga);
+        }
+        let mut tempo_livre = if carga == 0.0 && condicao == CONSCIENTE { self.tempo_livre[i] + H } else { 0.0 };
+        let mut postura = CAIDO;
+        let (mut fx, mut fy) = (self.fx[i], self.fy[i]);
+        if tempo_livre >= LEVANTAR_S {
+            // Levanta no meio de onde estava deitado, virado para onde quer andar.
+            postura = EM_PE;
+            tempo_livre = 0.0;
+            let (dx, dy) = (self.alvo_vx[i], self.alvo_vy[i]);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d > 1e-6 {
+                (fx, fy) = (dx / d, dy / d);
+            }
+        }
+        Novo {
+            x: self.x[i],
+            y: self.y[i],
+            fx,
+            fy,
+            pressao: carga,
+            carga_peito: carga,
+            falta_ar,
+            tempo_livre,
+            postura,
+            condicao,
+            motivo,
+            ..Default::default()
+        }
+    }
+
+    fn calcular_em_pe(&self, i: usize, sub: u32) -> Novo {
         let (xi, yi, vxi, vyi, wi) = (self.x[i], self.y[i], self.vx[i], self.vy[i], self.w[i]);
         let (fxi, fyi) = (self.fx[i], self.fy[i]);
         let ri = self.raio[i];
-        let ci = self.circulos(i);
+        let ci = self.circulos(i, xi, yi);
         let alcance_i = self.ombro[i] + ri;
         let (mut gx_t, mut gy_t, mut tq) = (0.0f32, 0.0f32, 0.0f32);
         let (mut pressao, mut parede, mut compressao) = (0.0f32, 0.0f32, 0.0f32);
+        // Peito: forças que empurram para trás (vindas da frente), para a frente, e dos dois lados.
+        let (mut p_frente, mut p_tras, mut p_dir, mut p_esq) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        // Espaço livre à frente, na direção em que quer andar.
+        let (ax_d, ay_d) = (self.alvo_vx[i], self.alvo_vy[i]);
+        let vd = (ax_d * ax_d + ay_d * ay_d).sqrt();
+        let (ux, uy) = if vd > 1e-6 { (ax_d / vd, ay_d / vd) } else { (fxi, fyi) };
+        let mut livre = f32::MAX;
 
-        // Contato com outros corpos.
-        self.grade.vizinhos(xi, yi, |j| {
-            if j == i {
+        let mut soma_forca = |gx: f32, gy: f32, rix: f32, riy: f32, fnorm: f32| {
+            gx_t += gx;
+            gy_t += gy;
+            tq += rix * gy - riy * gx;
+            pressao += fnorm;
+            let frente = gx * fxi + gy * fyi;
+            let lado = gx * fyi - gy * fxi;
+            if frente < 0.0 {
+                p_frente -= frente
+            } else {
+                p_tras += frente
+            }
+            if lado < 0.0 {
+                p_dir -= lado
+            } else {
+                p_esq += lado
+            }
+        };
+
+        // Contato com outros corpos em pé.
+        self.grade.vizinhos(xi, yi, 1, |j| {
+            if j == i || self.postura[j] != EM_PE {
                 return;
             }
-            let (dx, dy) = (xi - self.x[j], yi - self.y[j]);
+            let (dx, dy) = self.rel(i, j);
+            let (xj, yj) = (xi - dx, yi - dy);
             let alc = alcance_i + self.ombro[j] + self.raio[j];
+            // Espaço livre: vizinho à frente, na mesma faixa.
+            let adiante = -(dx * ux + dy * uy);
+            let lateral = (dx * uy - dy * ux).abs();
+            if adiante > 0.0 && lateral < ESPACO_MIN {
+                livre = livre.min(adiante - ESPACO_MIN);
+            }
             if dx * dx + dy * dy >= alc * alc {
                 return;
             }
             let rj = self.raio[j];
             let soma = ri + rj;
             for a in ci {
-                for b in self.circulos(j) {
+                for b in self.circulos(j, xj, yj) {
                     let (ex, ey) = (a.0 - b.0, a.1 - b.1);
                     let e2 = ex * ex + ey * ey;
                     if e2 >= soma * soma {
@@ -226,10 +458,9 @@ impl Batalha {
                         (-1.0, 0.0)
                     };
                     let delta = soma - e;
-                    // Ponto de contato e braços até os centros.
                     let (pcx, pcy) = (a.0 - nx * (ri - delta * 0.5), a.1 - ny * (ri - delta * 0.5));
                     let (rix, riy) = (pcx - xi, pcy - yi);
-                    let (rjx, rjy) = (pcx - self.x[j], pcy - self.y[j]);
+                    let (rjx, rjy) = (pcx - xj, pcy - yj);
                     let (vrx, vry) = (
                         (vxi - wi * riy) - (self.vx[j] - self.w[j] * rjy),
                         (vyi + wi * rix) - (self.vy[j] + self.w[j] * rjx),
@@ -241,11 +472,7 @@ impl Batalha {
                     let vt = vrx * tx + vry * ty;
                     let lim = ATRITO_CORPO * fnorm;
                     let ft = -(AMORTECIMENTO * 0.5 * vt).clamp(-lim, lim);
-                    let (gx, gy) = (nx * fnorm + tx * ft, ny * fnorm + ty * ft);
-                    gx_t += gx;
-                    gy_t += gy;
-                    tq += rix * gy - riy * gx;
-                    pressao += fnorm;
+                    soma_forca(nx * fnorm + tx * ft, ny * fnorm + ty * ft, rix, riy, fnorm);
                     compressao = compressao.max(delta * 0.5);
                 }
             }
@@ -262,25 +489,33 @@ impl Batalha {
                 let (rix, riy) = (a.0 - p.nx * dist - xi, a.1 - p.ny * dist - yi);
                 let vn = (vxi - wi * riy) * p.nx + (vyi + wi * rix) * p.ny;
                 let fnorm = (forca_compressao(delta) - AMORTECIMENTO * vn).max(0.0);
-                let (gx, gy) = (p.nx * fnorm, p.ny * fnorm);
-                gx_t += gx;
-                gy_t += gy;
-                tq += rix * gy - riy * gx;
-                pressao += fnorm;
+                soma_forca(p.nx * fnorm, p.ny * fnorm, rix, riy, fnorm);
                 compressao = compressao.max(delta);
                 if p.medida {
                     parede += fnorm;
                 }
             }
         }
+        let (ext_x, ext_y) = (gx_t, gy_t);
 
-        // Pernas: levam à velocidade desejada, com força limitada pelo esforço, pelo músculo e pelo atrito.
+        // Pernas. Consciente: leva à velocidade desejada, com força limitada pelo esforço, pelo músculo
+        // e pelo atrito; quem só anda não pisa mais rápido que o espaço livre permite.
+        // Desmaiado ou morto em pé: os pés só seguram pelo atrito.
         let m = self.massa[i];
-        let (ax, ay) = (
-            (self.alvo_vx[i] - vxi) * m / TEMPO_PERNA,
-            (self.alvo_vy[i] - vyi) * m / TEMPO_PERNA,
-        );
-        let lim = self.esforco[i] * self.perna[i];
+        let consciente = self.condicao[i] == CONSCIENTE;
+        let (alvo, lim) = if consciente {
+            let mut alvo = (ax_d, ay_d);
+            if !self.empurra[i] && livre < f32::MAX {
+                let teto = (livre / INTERVALO_T).max(0.0);
+                if vd > teto {
+                    alvo = (ux * teto, uy * teto);
+                }
+            }
+            (alvo, self.esforco[i] * self.perna[i])
+        } else {
+            ((0.0, 0.0), ATRITO_CHAO * m * G)
+        };
+        let (ax, ay) = ((alvo.0 - vxi) * m / TEMPO_PERNA, (alvo.1 - vyi) * m / TEMPO_PERNA);
         let a2 = ax * ax + ay * ay;
         let (px, py) = if a2 > lim * lim {
             let k = lim / a2.sqrt();
@@ -290,15 +525,101 @@ impl Batalha {
         };
         gx_t += px;
         gy_t += py;
-
-        // Giro: virar para onde quer andar.
-        let (dx, dy) = (self.alvo_vx[i], self.alvo_vy[i]);
-        let d = (dx * dx + dy * dy).sqrt();
-        if d > 1e-6 {
-            let (dx, dy) = (dx / d, dy / d);
-            let seno = fxi * dy - fyi * dx;
-            let erro = if fxi * dx + fyi * dy >= 0.0 { seno } else if seno >= 0.0 { 1.0 } else { -1.0 };
+        if consciente && vd > 1e-6 {
+            // Giro: virar para onde quer andar.
+            let seno = fxi * uy - fyi * ux;
+            let erro = if fxi * ux + fyi * uy >= 0.0 {
+                seno
+            } else if seno >= 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
             tq += (RIGIDEZ_GIRO * erro - AMORTECIMENTO_GIRO * wi).clamp(-TORQUE_MAX, TORQUE_MAX);
+        }
+
+        // Peito e sufocamento.
+        let carga_peito = p_frente.min(p_tras) + LATERAL_PEITO * p_dir.min(p_esq);
+        let (mut condicao, mut motivo, mut falta_ar) = (self.condicao[i], self.motivo[i], self.falta_ar[i]);
+        let mut deseq = self.deseq[i];
+        let mut cai: Option<(f32, f32)> = None;
+        if self.fisiologia {
+            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga_peito);
+
+            // Equilíbrio: o empurrão que sobra depois do que as pernas seguram.
+            let fext = (ext_x * ext_x + ext_y * ext_y).sqrt();
+            let segura = if consciente { self.perna[i] } else { 0.0 };
+            let sobra = fext - segura;
+            let mut excesso = 0.0;
+            if sobra > 0.0 {
+                let (dx, dy) = (ext_x / fext, ext_y / fext);
+                let frente = dx * fxi + dy * fyi;
+                let lim = if !consciente {
+                    EQ_SEM_PERNA
+                } else if frente >= 0.0 {
+                    EQ_LADO + (EQ_FRENTE - EQ_LADO) * frente
+                } else {
+                    EQ_LADO + (EQ_TRAS - EQ_LADO) * -frente
+                };
+                // Apoio do lado para onde cairia.
+                let (sx, sy) = (fyi, -fxi);
+                let lado = dx * sx + dy * sy;
+                let apoio = p_frente * frente.max(0.0)
+                    + p_tras * (-frente).max(0.0)
+                    + p_dir * lado.max(0.0)
+                    + p_esq * (-lado).max(0.0);
+                excesso = if apoio > SUPORTE * m * G { 0.0 } else { sobra / (m * G) - lim };
+                if excesso > 0.0 {
+                    deseq += excesso * H;
+                    if deseq > EQ_TOLERANCIA {
+                        cai = Some((dx, dy));
+                    }
+                }
+            }
+            if excesso <= 0.0 {
+                deseq = (deseq - H * EQ_TOLERANCIA * 5.0).max(0.0);
+            }
+
+            // Tropeço em quem está no chão.
+            if cai.is_none() {
+                let v = (vxi * vxi + vyi * vyi).sqrt();
+                if v > TROPECO_VMIN {
+                    let mut pisando = false;
+                    self.grade_caidos.vizinhos(xi, yi, 1, |k| {
+                        if pisando {
+                            return;
+                        }
+                        let (dx, dy) = self.rel(k, i);
+                        let alc = self.altura[k] * 0.5 + alcance_i;
+                        if dx * dx + dy * dy > alc * alc {
+                            return;
+                        }
+                        let (cx, cy) = (xi + dx, yi + dy);
+                        pisando = ci.iter().any(|c| self.dist_deitado(k, cx, cy, c.0, c.1) < CAIDO_RAIO + ri);
+                    });
+                    if pisando && self.sorte(i, sub) < TROPECO_TAXA * (v / 1.3) * H {
+                        cai = Some((vxi / v, vyi / v));
+                    }
+                }
+            }
+        }
+
+        if let Some((dx, dy)) = cai {
+            // Cai na direção do empurrão: os pés ficam, o corpo deita à frente deles.
+            let meio = self.altura[i] * 0.5;
+            return Novo {
+                x: xi + dx * meio,
+                y: yi + dy * meio,
+                fx: dx,
+                fy: dy,
+                pressao,
+                carga_peito,
+                falta_ar,
+                postura: CAIDO,
+                condicao,
+                motivo,
+                ..Default::default()
+            };
         }
 
         // Integração (Euler semi-implícito).
@@ -318,18 +639,33 @@ impl Batalha {
             pressao,
             parede,
             compressao,
+            carga_peito,
+            falta_ar,
+            deseq,
+            tempo_livre: 0.0,
+            postura: EM_PE,
+            condicao,
+            motivo,
         }
     }
 
-    /// Impressão digital do estado: muda se qualquer bit de posição, velocidade ou giro mudar.
+    /// Impressão digital do estado: muda se qualquer bit de posição, velocidade, giro ou estado mudar.
     pub fn digital(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w] {
+        let mut mistura = |b: u8| {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        };
+        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar] {
             for f in v.iter() {
                 for b in f.to_bits().to_le_bytes() {
-                    h ^= b as u64;
-                    h = h.wrapping_mul(0x0100_0000_01b3);
+                    mistura(b);
                 }
+            }
+        }
+        for v in [&self.postura, &self.condicao] {
+            for &b in v.iter() {
+                mistura(b);
             }
         }
         h
@@ -339,6 +675,30 @@ impl Batalha {
         (0..self.homens())
             .map(|i| (self.vx[i] * self.vx[i] + self.vy[i] * self.vy[i]).sqrt())
             .fold(0.0, f32::max)
+    }
+
+    /// Quantos estão caídos, desmaiados e mortos.
+    pub fn contagem(&self) -> (usize, usize, usize) {
+        let caidos = self.postura.iter().filter(|&&p| p == CAIDO).count();
+        let desmaiados = self.condicao.iter().filter(|&&c| c == DESMAIADO).count();
+        let mortos = self.condicao.iter().filter(|&&c| c == MORTO).count();
+        (caidos, desmaiados, mortos)
+    }
+}
+
+/// Atualiza a falta de ar pela carga no peito e muda a condição (desmaio, volta, morte).
+fn respirar(condicao: u8, motivo: u8, falta_ar: f32, carga: f32) -> (u8, u8, f32) {
+    if condicao == MORTO {
+        return (condicao, motivo, falta_ar);
+    }
+    let taxa = taxa_sufocamento(carga);
+    let f = if taxa > 0.0 { falta_ar + taxa * H } else { (falta_ar - RECUPERA * H).max(0.0) };
+    if f >= 1.0 {
+        (MORTO, MOTIVO_SUFOCADO, f)
+    } else if f >= DESMAIO || (condicao == DESMAIADO && f >= ACORDA) {
+        (DESMAIADO, motivo, f)
+    } else {
+        (CONSCIENTE, motivo, f)
     }
 }
 
@@ -354,8 +714,8 @@ pub fn rodar(homens: usize, passos: u64, nucleos: usize, semente: u64) -> u64 {
     })
 }
 
-/// Como `rodar`, mas devolve também o tempo de cada passo em ms.
-pub fn medir(homens: usize, passos: u64, nucleos: usize, semente: u64) -> (Vec<f64>, u64) {
+/// Como `rodar`, mas devolve também o tempo de cada passo em ms e a contagem final.
+pub fn medir(homens: usize, passos: u64, nucleos: usize, semente: u64) -> (Vec<f64>, u64, (usize, usize, usize)) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
     pool.install(|| {
         let mut b = Batalha::nova(homens, semente);
@@ -365,7 +725,7 @@ pub fn medir(homens: usize, passos: u64, nucleos: usize, semente: u64) -> (Vec<f
             b.passo();
             ms.push(t.elapsed().as_secs_f64() * 1000.0);
         }
-        (ms, b.digital())
+        (ms, b.digital(), b.contagem())
     })
 }
 
@@ -381,16 +741,25 @@ pub struct Coluna {
     /// Maior velocidade e maior compressão de um corpo no fim, m/s e m.
     pub vmax: f32,
     pub compressao_max: f32,
+    /// Caídos, desmaiados e mortos no fim.
+    pub contagem: (usize, usize, usize),
+    /// Segundo em que o primeiro desmaiou (NaN se ninguém).
+    pub primeiro_desmaio: f32,
 }
 
-pub fn medir_coluna(fileiras: usize, largura: usize, semente: u64, esforco: f32, segundos: f32) -> Coluna {
+pub fn medir_coluna(fileiras: usize, largura: usize, semente: u64, esforco: f32, segundos: f32, fisiologia: bool) -> Coluna {
     let mut b = Batalha::coluna(fileiras, largura, semente, esforco);
+    b.fisiologia = fisiologia;
     let soma_pernas: f32 = (0..b.homens()).map(|i| b.esforco[i] * b.perna[i]).sum::<f32>() / largura as f32;
     let passos = (segundos * HZ as f32) as usize;
     let mut serie = Vec::with_capacity(passos);
-    for _ in 0..passos {
+    let mut primeiro_desmaio = f32::NAN;
+    for p in 0..passos {
         b.passo();
         serie.push(b.contra_parede.iter().sum::<f32>() / largura as f32);
+        if primeiro_desmaio.is_nan() && b.condicao.iter().any(|&c| c != CONSCIENTE) {
+            primeiro_desmaio = (p + 1) as f32 / HZ as f32;
+        }
     }
     let ultimo = HZ as usize;
     let forca_frente = serie[passos - ultimo..].iter().sum::<f32>() / ultimo as f32;
@@ -402,7 +771,34 @@ pub fn medir_coluna(fileiras: usize, largura: usize, semente: u64, esforco: f32,
         t90,
         vmax: b.vmax(),
         compressao_max: b.compressao.iter().copied().fold(0.0, f32::max),
+        contagem: b.contagem(),
+        primeiro_desmaio,
     }
+}
+
+/// Densidade real e velocidade média em y no corredor periódico, dos 10 aos 20 s.
+pub fn medir_corredor(densidade: f32, semente: u64) -> (f32, f32) {
+    let mut b = Batalha::corredor(densidade, semente);
+    let dens_real = b.homens() as f32 / (4.0 * 20.0);
+    let mut soma = 0.0f64;
+    let mut n = 0u64;
+    for p in 0..(20 * HZ) {
+        b.passo();
+        if p >= 10 * HZ {
+            soma += b.vy.iter().map(|&v| v as f64).sum::<f64>();
+            n += b.homens() as u64;
+        }
+    }
+    (dens_real, (soma / n as f64) as f32)
+}
+
+/// Velocidade × densidade de Weidmann (1993), m/s. Só para comparar; não entra na simulação.
+pub fn weidmann(densidade: f32) -> f32 {
+    let d = densidade as f64;
+    if d >= 5.4 {
+        return 0.0;
+    }
+    (1.34 * (1.0 - (-1.913 * (1.0 / d - 1.0 / 5.4)).exp())) as f32
 }
 
 #[cfg(test)]
@@ -425,10 +821,19 @@ mod testes {
     #[test]
     fn forca_da_coluna_chega_a_frente() {
         for fileiras in [1, 10, 50] {
-            let c = medir_coluna(fileiras, 6, 1415, 1.0, 15.0);
+            let c = medir_coluna(fileiras, 6, 1415, 1.0, 15.0, false);
             let razao = c.forca_frente / c.soma_pernas;
             assert!((0.9..=1.1).contains(&razao), "{fileiras} fileiras: razão {razao}");
             assert!(c.vmax < 3.0, "{fileiras} fileiras: instável, vmax {}", c.vmax);
         }
+    }
+
+    #[test]
+    fn frente_da_coluna_funda_cede() {
+        let rasa = medir_coluna(1, 6, 1415, 1.0, 15.0, true);
+        assert_eq!(rasa.contagem, (0, 0, 0), "1 fileira não deveria sufocar");
+        let funda = medir_coluna(50, 6, 1415, 1.0, 15.0, true);
+        let (_, desmaiados, mortos) = funda.contagem;
+        assert!(desmaiados + mortos >= 6, "50 fileiras: a frente deveria ceder");
     }
 }
