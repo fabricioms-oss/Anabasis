@@ -7,6 +7,8 @@
 //! `bancada --corredor`: velocidade × densidade num corredor, comparada com Weidmann.
 //! `bancada --mente`: cena padrão com e sem mente, contágio do medo e cansaço.
 //! `bancada --combate`: duelos, cena padrão por 120 s, estocadas por fileira, motivos das mortes.
+//! `bancada --bateria`: batalhas até um lado quebrar (neutro, profundidade, mesmo número).
+//! `bancada --escala`: 5, 10, 20 e 30 mil homens, tempo por parte do passo e memória.
 
 use std::io::BufRead;
 
@@ -26,6 +28,9 @@ fn main() {
         println!("determinismo 1/2/8 núcleos: {}", if ok { "ok" } else { "FALHOU" });
         for n in [1, 4, maquina] {
             println!("{}", linha(20000, 300, n, 1415));
+        }
+        for h in [5000, 10000, 30000] {
+            println!("{}", escala(h, maquina));
         }
         println!("Pressione Enter para sair.");
         let _ = std::io::stdin().lock().lines().next();
@@ -119,6 +124,41 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--escala") {
+        for h in [5000, 10000, 20000, 30000] {
+            println!("{}", escala(h, maquina));
+        }
+        return;
+    }
+
+    if args.iter().any(|a| a == "--bateria") {
+        type Caso = (&'static str, usize, usize, usize, usize, std::ops::RangeInclusive<u64>);
+        let casos: [Caso; 3] = [
+            ("neutro 100x30 contra 100x30", 100, 30, 100, 30, 1..=8),
+            ("fundo 100x40 contra raso 100x10", 100, 40, 100, 10, 1..=4),
+            ("mesmo número: fundo 50x40 contra largo 200x10", 50, 40, 200, 10, 1..=4),
+        ];
+        for (nome, la, fa, lb, fb, sementes) in casos {
+            for semente in sementes {
+                let r = sim::medir_batalha(sim::Batalha::frente(la, fa, lb, fb, semente), 240.0);
+                let v = match r.vencedor {
+                    Some(0) => "azul",
+                    Some(_) => "vermelho",
+                    None => "ninguém quebrou",
+                };
+                println!(
+                    "bateria [{nome}] semente={semente} vence={v} quebra_s={:.0} fim_s={:.0} | azul {}: mortos {} (na fuga {}; sufoc {} sangr {} golpe {}) firmes {} | vermelho {}: mortos {} (na fuga {}; sufoc {} sangr {} golpe {}) firmes {} | 50 primeiros a fugir espalhados {:.1} m numa frente de {:.0} m | fugindo -10s/0/+10s {:.2}/{:.2}/{:.2}",
+                    r.t_quebra, r.segundos,
+                    r.homens[0], r.mortos[0], r.mortos_na_fuga[0], r.motivos[0][0], r.motivos[0][1], r.motivos[0][2], r.firmes[0],
+                    r.homens[1], r.mortos[1], r.mortos_na_fuga[1], r.motivos[1][0], r.motivos[1][1], r.motivos[1][2], r.firmes[1],
+                    r.espalhamento_inicio, r.largura_frente,
+                    r.fuga_antes_na_depois[0], r.fuga_antes_na_depois[1], r.fuga_antes_na_depois[2]
+                );
+            }
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--corredor") {
         // Corredor periódico 4 × 20 m, todos andando sem empurrar.
         for d in [0.5f32, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0] {
@@ -140,6 +180,17 @@ fn main() {
     let nucleos = v("--nucleos", maquina as u64) as usize;
     let semente = v("--semente", 1415);
     println!("{}", linha(homens, passos, nucleos, semente));
+}
+
+fn escala(homens: usize, nucleos: usize) -> String {
+    let (ms, partes, mem) = sim::medir_escala(homens, 300, nucleos);
+    let mut v: Vec<f64> = ms.iter().skip(10).copied().collect();
+    v.sort_by(|a, b| a.total_cmp(b));
+    let p = |q: usize| v[(v.len() * q / 100).min(v.len() - 1)];
+    format!(
+        "escala homens={homens} nucleos={nucleos} ms_mediana={:.2} ms_p95={:.2} mente={:.2} corpo={:.2} combate={:.2} memoria_estimada_MB={:.1}",
+        p(50), p(95), partes[0], partes[1], partes[2], mem as f64 / 1e6
+    )
 }
 
 fn linha(homens: usize, passos: u64, nucleos: usize, semente: u64) -> String {

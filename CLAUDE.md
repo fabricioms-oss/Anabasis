@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve (feita) · 1f bateria e medição.
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve (feita) · 1f bateria e medição (feita; falta a medida no PC de meta).
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -57,6 +57,8 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Velocidade × densidade: `cargo run --release -p bancada -- --corredor` (comparada com Weidmann).
 - Mente: `cargo run --release -p bancada -- --mente` (cena padrão com e sem mente por 60 s, contágio por disciplina, cansaço).
 - Combate: `cargo run --release -p bancada -- --combate` (20 duelos, cena padrão por 120 s por lado, estocadas por fileira, motivos das mortes).
+- Bateria: `cargo run --release -p bancada -- --bateria` (16 batalhas de até 240 s; cerca de 20 min na nuvem; rodar em segundo plano com a saída num arquivo).
+- Escala: `cargo run --release -p bancada -- --escala` (5, 10, 20 e 30 mil; tempo de mente, corpo e combate; memória estimada).
 - Ver no navegador: https://fabricioms-oss.github.io/Anabasis/ (publicado sozinho a cada push no main pelo `pages.yml`; precisa do GitHub Pages ligado em Settings > Pages > Source: GitHub Actions, que a sessão na nuvem não consegue ligar).
 - Velocidade sem o Fabricio: o `windows.yml` roda a cada push e imprime a bancada (1 e 4 núcleos) no Windows do GitHub; ler com `gh run view ID -R fabricioms-oss/Anabasis --log | grep homens=`. Compara versões; não é o PC de meta. O .exe só é baixado pelo Fabricio no fim de cada etapa.
 - Gerar os .exe à mão: aba Actions > windows > Run workflow (ou `gh workflow run windows.yml -R fabricioms-oss/Anabasis --ref main`). O GitHub compila no Windows com Rust 1.100.1 e roda os testes; os .exe ficam em Artifacts do run (zip, precisa estar logado). Releases só quando Fabricio criar a tag: a sessão na nuvem recebe 403 ao enviar tags.
@@ -93,7 +95,14 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Cena padrão, 120 s: azul 6285 de pé, 437 mortos, 874 fugindo; vermelho 7115 de pé, 431 mortos, 1005 fugindo. 129 feridas em companheiros. Mortos por motivo: sufocado 655, sangramento 127, golpe 86. Nenhum lado quebra em 120 s.
   - Estocadas por homem, pela fileira inicial: frente 5,3; 2ª 3,6; 3ª 3,3; 4ª 3,1; 5ª 2,9; 6ª 2,6; 7ª 2,3; da 8ª para trás 0,6. Os de trás só lutam quando os da frente caem, fogem ou as linhas se misturam.
   - Limites: tabelas de acerto, regiões, armadura, gravidade, sangramento, alcance (0,7 × lança + 0,4 m) e tempos da estocada são estimativas. Desmaio aos 40% e morte aos 50% de sangue perdido são estimativas a partir das classes do ATLS. O escudo é só um fator de defesa, não um corpo; a estocada não empurra; lança não quebra. Morto preso na multidão fica de pé até perder o apoio. O sufocamento domina as mortes porque os blocos de 50 fileiras empurram sem parar e ninguém debanda; falta conferir com fontes onde morriam os homens nas batalhas antigas (1f).
-- Próximo: 1f.
+- 1f, bateria (6 mil homens por batalha; um lado quebra quando os firmes, em pé, conscientes e sem fugir, caem abaixo de 40%; roda até a quebra mais 30 s ou 240 s). Régua das fontes: Krentz (1985), cerca de 5% de mortos no vencedor e até 14–15% no vencido nas batalhas de hoplitas; Sabin (2000), corpo a corpo de horas com poucas baixas (5% ou menos) até um lado quebrar, quando começa a matança; lutas em pulsos, com pausas em que as linhas se afastam.
+  - Neutro, 100 × 30 contra 100 × 30, 8 sementes: 2 quebras (uma de cada lado, aos 65 e 67 s); nas outras 6 ninguém quebra em 240 s. Mortos de 1,8% a 4,3% por lado; o vencido perde pouco mais que o vencedor (3,5% contra 2,5%). Sufocamento é cerca de metade das mortes; metade dos mortos já tinha fugido.
+  - Profundidade, 100 × 40 (4 mil) contra 100 × 10 (mil), 4 sementes: o fundo vence 3 (quebra aos 82–93 s); na quarta o raso termina com 44% de firmes. O fundo perde cerca de 1%; o raso, de 5% a 8%, quase todos por sangramento e golpe.
+  - Mesmo número, 50 × 40 contra 200 × 10 (2 mil cada), 4 sementes: ninguém quebra; o largo perde 1,5% a 2,5% e o fundo cerca de 1%. O largo não envolve o fundo pelos lados.
+  - Pânico: nos lados que quebraram, os 50 primeiros a fugir estavam espalhados por toda a frente (desvio de 14 a 34 m numa frente de 89 m, perto do que daria ao acaso), e a fração fugindo quase não muda na quebra (0,20 → 0,22 → 0,22). A quebra vem do desgaste (caídos, feridos, cansados), não de uma debandada que nasce num ponto e se espalha.
+  - Escala, nuvem, 2 núcleos (ms por passo, mediana / p95; ms médio de mente / corpo / combate; memória estimada): 5 mil 3,65 / 5,25 (0,56 / 2,73 / 0,29; 2,9 MB); 10 mil 7,24 / 10,65 (1,07 / 5,82 / 0,56; 5,7 MB); 20 mil 13,94 / 17,58 (1,89 / 10,75 / 0,93; 11,4 MB); 30 mil 21,11 / 27,17 (2,92 / 17,19 / 1,36; 17,1 MB). Cresce em linha reta; o corpo é cerca de 77% do passo. Impressão digital da cena padrão sem mudança (3c11789544a1631a).
+  - Correções propostas (esperam aprovação): (1) pulsos de luta: quem está cansado ou com medo, sem chegar a fugir, recua para fora do alcance e volta depois, em vez de ficar colado; deve baixar o esmagamento e alongar a luta; (2) debandada local: o contágio a meia distância e a perda de amigos ainda não fazem o pânico nascer num trecho e correr pela linha; (3) perseguição: quem vence não persegue nem ataca as costas de quem foge, por isso o vencido morre pouco; (4) envolvimento: a linha mais larga não vira para atacar pelos lados; (5) custo: o corpo pode pular subpassos para quem não está em contato.
+- Próximo: medida da 1f no PC de meta; depois, as correções aprovadas ou a etapa 2.
 
 ## Commits
 Terminar a mensagem de commit com:

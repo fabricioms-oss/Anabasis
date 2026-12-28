@@ -251,6 +251,8 @@ struct App {
     modo: u32,
     ms_passo: f32,
     ms_quadro: f32,
+    /// Quadros por segundo (média móvel).
+    qps: f32,
     hud_em: Instant,
     inst: Vec<Inst>,
 }
@@ -275,6 +277,7 @@ impl App {
             modo: 0,
             ms_passo: 0.0,
             ms_quadro: 0.0,
+            qps: 0.0,
             hud_em: Instant::now(),
             inst: Vec::with_capacity(HOMENS),
         }
@@ -306,6 +309,9 @@ impl App {
         self.ultimo = agora;
         self.acumulado += dt;
         self.tempo_real += dt;
+        if dt > 0.0 {
+            self.qps = if self.qps == 0.0 { 1.0 / dt } else { self.qps * 0.95 + 0.05 / dt };
+        }
         // Passo fixo: no máximo 2 passos por quadro; se a máquina não der conta, o tempo do jogo
         // anda mais devagar que o real, mas nunca para.
         let mut passos = 0;
@@ -356,11 +362,12 @@ impl App {
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · fugindo {fugindo}\n\
-                 passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
+                 {:.0} qps · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
                 self.tempo_sim,
                 self.tempo_real,
                 self.batalha.homens(),
+                self.qps,
                 self.ms_passo,
                 self.ms_quadro,
                 100.0 / self.escala,

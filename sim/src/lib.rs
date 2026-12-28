@@ -107,6 +107,8 @@ pub struct Batalha {
     /// Medo de 0 a 1 e se está fugindo (1c).
     pub medo: Vec<f32>,
     pub fuga: Vec<u8>,
+    /// Já fugiu alguma vez nesta batalha.
+    pub fugiu: Vec<bool>,
     /// Cansaço de 0 a 1 e fração da força disponível das pernas usada no último subpasso.
     pub cansaco: Vec<f32>,
     uso_perna: Vec<f32>,
@@ -162,6 +164,8 @@ pub struct Batalha {
     pub mente: bool,
     /// Liga o combate (1d).
     pub combate: bool,
+    /// Tempo acumulado em ms por parte do passo: mente, corpo, combate (só fora do navegador).
+    pub tempos_ms: [f64; 3],
     /// Comprimento do campo em y quando periódico (0 = não é).
     pub periodo_y: f32,
     grade: Grade,
@@ -215,6 +219,7 @@ impl Batalha {
             v.push(0.0);
         }
         self.fuga.push(0);
+        self.fugiu.push(false);
         self.amigos.push([u32::MAX; 4]);
         self.fila.push(0);
         self.acao.push(combate::GUARDA);
@@ -264,15 +269,37 @@ impl Batalha {
             b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
             *b.fila.last_mut().expect("homem") = (k / largura) as u16;
         }
-        b.fazer_amigos(por_lado, largura);
+        b.fazer_amigos(0, por_lado, largura);
+        b.fazer_amigos(por_lado, homens - por_lado, largura);
+        b
+    }
+
+    /// Dois blocos frente a frente, 20 m entre as linhas: lado 0 (azul) com `larg_a` × `fundo_a`,
+    /// lado 1 (vermelho) com `larg_b` × `fundo_b`, centrados em x = 0. Mesma vontade da cena padrão.
+    pub fn frente(larg_a: usize, fundo_a: usize, larg_b: usize, fundo_b: usize, semente: u64) -> Self {
+        let espaco = 0.9;
+        let mut b = Batalha::vazia(semente);
+        let mut id = 0u64;
+        for (lado, larg, fundo) in [(0u8, larg_a, fundo_a), (1u8, larg_b, fundo_b)] {
+            let s = if lado == 0 { 1.0 } else { -1.0 };
+            for k in 0..larg * fundo {
+                let (col, fila) = ((k % larg) as f32, k / larg);
+                let x = (col - larg as f32 / 2.0) * espaco;
+                let y = -s * (10.0 + fila as f32 * espaco);
+                b.por(Homem::gerar(id, semente), x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
+                *b.fila.last_mut().expect("homem") = fila as u16;
+                id += 1;
+            }
+        }
+        b.fazer_amigos(0, larg_a * fundo_a, larg_a);
+        b.fazer_amigos(larg_a * fundo_a, larg_b * fundo_b, larg_b);
         b
     }
 
     /// Laços nascem na formação: cada vizinho de fila ou de coluna vira amigo com chance de 60%
     /// (estimativa). Guardados na ficha (ids) e aqui (índices).
-    fn fazer_amigos(&mut self, por_lado: usize, largura: usize) {
-        for i in 0..self.homens() {
-            let base = if i < por_lado { 0 } else { por_lado };
+    fn fazer_amigos(&mut self, base: usize, por_lado: usize, largura: usize) {
+        for i in base..base + por_lado {
             let k = i - base;
             let (col, fila) = (k % largura, k / largura);
             let mut s = ficha::sorteio::Sorteio::novo(self.semente ^ 0xA5A5_0000 ^ i as u64);
@@ -307,7 +334,7 @@ impl Batalha {
             let (col, fila) = ((k % largura) as f32, (k / largura) as f32);
             b.por(f, (col - largura as f32 / 2.0) * espaco, -fila * espaco, (0.0, 1.0), 0, (0.0, 0.0), 0.3, false);
         }
-        b.fazer_amigos(largura * fundo, largura);
+        b.fazer_amigos(0, largura * fundo, largura);
         b
     }
 
@@ -410,6 +437,7 @@ impl Batalha {
             self.empurra[i] = p.empurra;
             self.medo[i] = p.medo;
             self.fuga[i] = p.fuga;
+            self.fugiu[i] |= p.fuga != 0;
             self.quer_golpe[i] = p.quer_golpe;
             self.mira_x[i] = p.mira_x;
             self.mira_y[i] = p.mira_y;
@@ -418,11 +446,15 @@ impl Batalha {
     }
 
     pub fn passo(&mut self) {
+        #[cfg(feature = "paralelo")]
+        let t0 = std::time::Instant::now();
         self.grade.montar(&self.x, &self.y, &[], CELULA, self.periodo_y);
         if self.mente {
             self.montar_caidos();
             self.pensar_todos();
         }
+        #[cfg(feature = "paralelo")]
+        let t1 = std::time::Instant::now();
         let mut novo = std::mem::take(&mut self.novo);
         for sub in 0..SUBPASSOS {
             self.montar_caidos();
@@ -465,6 +497,8 @@ impl Batalha {
                 self.cansaco[i] = mente::cansar(self.cansaco[i], self.uso_perna[i], self.postura[i] == EM_PE);
             }
         }
+        #[cfg(feature = "paralelo")]
+        let t2 = std::time::Instant::now();
         if self.combate {
             let mut acoes = std::mem::take(&mut self.acoes);
             let b = &*self;
@@ -477,6 +511,13 @@ impl Batalha {
             }
             self.ferir_e_sangrar(&acoes);
             self.acoes = acoes;
+        }
+        #[cfg(feature = "paralelo")]
+        {
+            let t3 = std::time::Instant::now();
+            self.tempos_ms[0] += (t1 - t0).as_secs_f64() * 1000.0;
+            self.tempos_ms[1] += (t2 - t1).as_secs_f64() * 1000.0;
+            self.tempos_ms[2] += (t3 - t2).as_secs_f64() * 1000.0;
         }
         self.passo += 1;
     }
@@ -1191,4 +1232,175 @@ pub fn medir_duelo(semente: u64, segundos: usize) -> (f32, [usize; 2], [bool; 2]
     }
     let l = b.por_lado();
     (primeira, [l[0].2, l[1].2], [l[0].0 > 0, l[1].0 > 0])
+}
+
+/// Resultado de uma batalha da bateria (1f).
+pub struct Resultado {
+    /// Lado que ficou firme quando o outro quebrou (None: ninguém quebrou no tempo).
+    pub vencedor: Option<u8>,
+    /// Segundo em que o primeiro lado quebrou.
+    pub t_quebra: f32,
+    pub homens: [usize; 2],
+    pub mortos: [usize; 2],
+    /// Mortos que já tinham fugido (morreram na fuga ou depois dela).
+    pub mortos_na_fuga: [usize; 2],
+    /// Mortos por motivo: sufocado, sangramento, golpe.
+    pub motivos: [[usize; 3]; 2],
+    /// Firmes (em pé, conscientes, sem fugir) no fim.
+    pub firmes: [usize; 2],
+    /// Do lado que quebrou: espalhamento em x (desvio) dos 50 primeiros a fugir, e largura da frente dele.
+    pub espalhamento_inicio: f32,
+    pub largura_frente: f32,
+    /// Fração do lado que quebrou fugindo 10 s antes, na hora e 10 s depois da quebra.
+    pub fuga_antes_na_depois: [f32; 3],
+    pub segundos: f32,
+}
+
+/// Um lado quebra quando os firmes caem abaixo de 40% do que eram. Estimativa do que é "quebrar".
+pub const QUEBRA: f32 = 0.4;
+
+/// Roda até um lado quebrar e mais 30 s (a fuga e a perseguição), ou até `max_s`.
+pub fn medir_batalha(mut b: Batalha, max_s: f32) -> Resultado {
+    let homens = {
+        let mut h = [0usize; 2];
+        for &l in &b.lado {
+            h[l as usize & 1] += 1;
+        }
+        h
+    };
+    let largura = |b: &Batalha, lado: u8| {
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        for i in 0..b.homens() {
+            if b.lado[i] == lado {
+                x0 = x0.min(b.x[i]);
+                x1 = x1.max(b.x[i]);
+            }
+        }
+        x1 - x0
+    };
+    let larguras = [largura(&b, 0), largura(&b, 1)];
+    let firmes = |b: &Batalha| {
+        let mut f = [0usize; 2];
+        for i in 0..b.homens() {
+            if b.postura[i] == EM_PE && b.condicao[i] == CONSCIENTE && b.fuga[i] == 0 {
+                f[b.lado[i] as usize & 1] += 1;
+            }
+        }
+        f
+    };
+    let mut ordem_fuga: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+    let mut ja_fugiu = vec![false; b.homens()];
+    let mut serie_fuga: Vec<[f32; 2]> = Vec::new();
+    let (mut quebrou, mut t_quebra, mut fim) = (None, f32::NAN, max_s);
+    let passos = (max_s * HZ as f32) as usize;
+    let mut t = 0.0;
+    for p in 0..passos {
+        b.passo();
+        t = (p + 1) as f32 / HZ as f32;
+        for i in 0..b.homens() {
+            if b.fuga[i] != 0 && !ja_fugiu[i] {
+                ja_fugiu[i] = true;
+                let l = b.lado[i] as usize & 1;
+                if ordem_fuga[l].len() < 50 {
+                    ordem_fuga[l].push(b.x[i]);
+                }
+            }
+        }
+        if (p + 1) % HZ as usize == 0 {
+            let mut fr = [0f32; 2];
+            for i in 0..b.homens() {
+                if b.fuga[i] != 0 {
+                    fr[b.lado[i] as usize & 1] += 1.0;
+                }
+            }
+            serie_fuga.push([fr[0] / homens[0] as f32, fr[1] / homens[1] as f32]);
+            if quebrou.is_none() {
+                let f = firmes(&b);
+                for l in 0..2 {
+                    if (f[l] as f32) < QUEBRA * homens[l] as f32 {
+                        quebrou = Some(l as u8);
+                        t_quebra = t;
+                        fim = (t + 30.0).min(max_s);
+                        break;
+                    }
+                }
+            }
+        }
+        if t >= fim {
+            break;
+        }
+    }
+    let mut mortos = [0usize; 2];
+    let mut mortos_na_fuga = [0usize; 2];
+    let mut motivos = [[0usize; 3]; 2];
+    for i in 0..b.homens() {
+        if b.condicao[i] == MORTO {
+            let l = b.lado[i] as usize & 1;
+            mortos[l] += 1;
+            if b.fugiu[i] {
+                mortos_na_fuga[l] += 1;
+            }
+            let m = b.motivo[i] as usize;
+            if (1..=3).contains(&m) {
+                motivos[l][m - 1] += 1;
+            }
+        }
+    }
+    let (espalhamento_inicio, largura_frente, fuga_antes_na_depois) = match quebrou {
+        Some(l) => {
+            let l = l as usize;
+            let xs = &ordem_fuga[l];
+            let n = xs.len().max(1) as f32;
+            let media = xs.iter().sum::<f32>() / n;
+            let desvio = (xs.iter().map(|x| (x - media) * (x - media)).sum::<f32>() / n).sqrt();
+            let k = t_quebra as usize;
+            let em = |s: isize| serie_fuga.get(((k as isize + s).max(1) - 1) as usize).map(|f| f[l]).unwrap_or(f32::NAN);
+            (desvio, larguras[l], [em(-10), em(0), em(10)])
+        }
+        None => (f32::NAN, f32::NAN, [f32::NAN; 3]),
+    };
+    Resultado {
+        vencedor: quebrou.map(|l| 1 - l),
+        t_quebra,
+        homens,
+        mortos,
+        mortos_na_fuga,
+        motivos,
+        firmes: firmes(&b),
+        espalhamento_inicio,
+        largura_frente,
+        fuga_antes_na_depois,
+        segundos: t,
+    }
+}
+
+impl Batalha {
+    /// Memória estimada da batalha, em bytes (vetores do estado e fichas).
+    pub fn memoria_estimada(&self) -> usize {
+        let n = self.homens();
+        let por_homem = 4 * 40 + 8 + 4 * 4 + 4 * combate::REGIOES + 8 * 4;
+        let fichas: usize = self
+            .fichas
+            .iter()
+            .map(|f| std::mem::size_of::<Homem>() + f.nome.capacity() + f.amigos.capacity() * 8 + f.equipamento.nome.capacity())
+            .sum();
+        n * por_homem + fichas + n * (std::mem::size_of::<Novo>() + std::mem::size_of::<Pensamento>() + std::mem::size_of::<Acao>())
+    }
+}
+
+/// Escala: ms por passo, ms médio por parte (mente, corpo, combate) e memória estimada, com `nucleos`.
+#[cfg(feature = "paralelo")]
+pub fn medir_escala(homens: usize, passos: u64, nucleos: usize) -> (Vec<f64>, [f64; 3], usize) {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
+    pool.install(|| {
+        let mut b = Batalha::nova(homens, 1415);
+        let mut ms = Vec::with_capacity(passos as usize);
+        for _ in 0..passos {
+            let t = std::time::Instant::now();
+            b.passo();
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        let n = passos as f64;
+        (ms, [b.tempos_ms[0] / n, b.tempos_ms[1] / n, b.tempos_ms[2] / n], b.memoria_estimada())
+    })
 }
