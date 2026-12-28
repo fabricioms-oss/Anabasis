@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (adiantada, a pedido: ver antes de seguir) · 1c mente e pânico · 1d combate leve · 1f bateria e medição.
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico · 1d combate leve · 1f bateria e medição.
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -76,6 +76,9 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Coluna viva contra a parede, 60 s, esforço máximo (desmaiados + mortos): 1 fileira 0 de 6; 2, 0 de 12; 5, 0 de 30; 10, 36 de 60 (primeiro desmaio aos 14,3 s); 20, 94 de 120 (5,0 s); 50, 268 de 300 (4,0 s). Os da frente morrem em pé, presos entre a parede e os de trás, como nos relatos de esmagamento.
   - Corredor periódico 4 × 20 m, só andando (velocidade sim / Weidmann, m/s): densidade 0,5: 1,34 / 1,30; 1,0: 1,14 / 1,06; 1,5: 0,81 / 0,81; 2,0: 0,62 / 0,60; 3,0: 0,32 / 0,34; 4,0: 0,14 / 0,16; 5,0: 0,00 / 0,04. Regra individual: quem anda mantém 0,5 s até o da frente, com 0,43 m de distância mínima (Johansson); quem empurra, não.
   - Limites: na largada parada, o tranco derruba para trás parte da última fileira da coluna (2 de 12 com 2 fileiras, 7 de 30 com 5). A rigidez inicial (7 N/mm, medida no esterno) deve ser mole demais para corpo, escudo e braços contra outro corpo; revisar. Caídos não são arrastados nem empurrados e não somam peso uns sobre os outros. Falta a queda de quem empurra e perde o apoio da frente. Ângulos de queda, tolerância, apoio, tropeço, levantar, desmaio e recuperação são estimativas.
+- 1e, desenho, no navegador do PC de meta (WebGPU, simulação num núcleo, sem paralelismo): aos 18,6 s, com 6938 caídos, passo de 24,6 ms (74% dos 33 ms) e desenho de 0,2 ms; o tempo do jogo ainda acompanha o real (18,6 s contra 18,8 s). No Windows do GitHub (bancada a cada push): 1 núcleo 5,63 / 11,22 ms; 4 núcleos 3,06 / 4,96 ms. A simulação não mudou (impressão digital 5714c915c1b52faf).
+  - Visto na tela: sem freio nem desvio, quem vem atrás tropeça nos caídos e cai em fila, como dominó; aos 18,6 s são cerca de 6900 caídos (35%), iguais nos dois lados (3440 azuis, 3474 vermelhos aqui). É falta de vontade, não de física: a 1c precisa fazer o homem frear, firmar o corpo e desviar ou pisar com cuidado.
+  - Limites: no navegador a simulação roda num núcleo; com mais caídos ou mais homens passa dos 33 ms e o tempo do jogo atrasa. Silhuetas provisórias, sem escudo nem lança.
 - Próximo: 1c.
 
 ## Commits
