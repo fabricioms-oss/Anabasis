@@ -109,6 +109,8 @@ pub struct Batalha {
     pub fuga: Vec<u8>,
     /// Já fugiu alguma vez nesta batalha.
     pub fugiu: Vec<bool>,
+    /// Recuando para fora do alcance, sem fugir (pulso de luta).
+    pub recuo: Vec<u8>,
     /// Cansaço de 0 a 1 e fração da força disponível das pernas usada no último subpasso.
     pub cansaco: Vec<f32>,
     uso_perna: Vec<f32>,
@@ -220,6 +222,7 @@ impl Batalha {
         }
         self.fuga.push(0);
         self.fugiu.push(false);
+        self.recuo.push(0);
         self.amigos.push([u32::MAX; 4]);
         self.fila.push(0);
         self.acao.push(combate::GUARDA);
@@ -438,6 +441,7 @@ impl Batalha {
             self.medo[i] = p.medo;
             self.fuga[i] = p.fuga;
             self.fugiu[i] |= p.fuga != 0;
+            self.recuo[i] = p.recuo;
             self.quer_golpe[i] = p.quer_golpe;
             self.mira_x[i] = p.mira_x;
             self.mira_y[i] = p.mira_y;
@@ -760,8 +764,11 @@ impl Batalha {
         gx_t += px;
         gy_t += py;
         let uso = if consciente && perna > 0.0 { (px * px + py * py).sqrt() / perna } else { 0.0 };
-        if consciente && vd > 1e-6 {
-            // Giro: virar para onde quer andar.
+        // Giro: virar para onde quer andar; quem recua continua de frente para o inimigo.
+        let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
+        let vo = (ox * ox + oy * oy).sqrt();
+        let (ux, uy, vira) = if self.recuo[i] != 0 && vo > 1e-6 { (ox / vo, oy / vo, true) } else { (ux, uy, vd > 1e-6) };
+        if consciente && vira {
             let seno = fxi * uy - fyi * ux;
             let erro = if fxi * ux + fyi * uy >= 0.0 {
                 seno
@@ -899,7 +906,7 @@ impl Batalha {
                 }
             }
         }
-        for v in [&self.postura, &self.condicao, &self.fuga, &self.acao] {
+        for v in [&self.postura, &self.condicao, &self.fuga, &self.acao, &self.recuo] {
             for &b in v.iter() {
                 mistura(b);
             }
@@ -916,6 +923,11 @@ impl Batalha {
     /// Quantos têm alguma ferida.
     pub fn feridos(&self) -> usize {
         self.ferida.iter().filter(|f| f.iter().any(|&g| g > 0.0)).count()
+    }
+
+    /// Quantos estão recuando (pulso de luta).
+    pub fn recuando(&self) -> usize {
+        self.recuo.iter().filter(|&&r| r != 0).count()
     }
 
     /// Quantos estão fugindo.

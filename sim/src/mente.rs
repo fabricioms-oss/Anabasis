@@ -81,6 +81,21 @@ pub const V_CONTATO: f32 = 0.4;
 /// Com alguém caído logo à frente, anda devagar e pisa com cuidado (abaixo do risco de tropeço).
 pub const V_CUIDADO: f32 = 0.4;
 pub const DIST_CUIDADO: f32 = 1.5;
+/// Pulsos de luta. Nas batalhas antigas o corpo a corpo vinha em pulsos: os homens recuavam um ou dois
+/// passos para fora do alcance da arma, sem perder o contato, para respirar, trocar feridos e aliviar
+/// a pressão, e voltavam; o lado mais confiante avançava para dentro do alcance e o outro saía
+/// (Sabin 2000; Goldsworthy 1997; resumo em acoup.blog, "Battle Pulses", 2025). Recua quem está cansado,
+/// com medo (sem chegar a fugir) ou com dor; para a um metro além do alcance do inimigo; volta
+/// descansado e mais calmo. Quem está atrás de um companheiro que recua também recua. Limites:
+/// estimativas.
+pub const CANSACO_PAUSA: f32 = 0.6;
+pub const CANSACO_VOLTA: f32 = 0.25;
+pub const MEDO_PAUSA: f32 = 0.6; // fração do limiar de fuga
+pub const MEDO_VOLTA: f32 = 0.3;
+pub const DOR_PAUSA: f32 = 0.5;
+pub const V_RECUO: f32 = 0.8;
+pub const FOLGA_PAUSA: f32 = 1.0;
+
 /// Raio dos vizinhos imediatos.
 pub const RAIO_PERTO: f32 = 1.5;
 /// Lado da célula do resumo do campo.
@@ -102,6 +117,7 @@ pub(crate) struct Pensamento {
     pub quer_golpe: bool,
     pub mira_x: f32,
     pub mira_y: f32,
+    pub recuo: u8,
 }
 
 /// Resumo de uma célula de 5 m para um lado.
@@ -210,6 +226,7 @@ impl Batalha {
                 quer_golpe: self.quer_golpe[i],
                 mira_x: self.mira_x[i],
                 mira_y: self.mira_y[i],
+                recuo: self.recuo[i],
             };
         }
         let mut p = Pensamento {
@@ -222,6 +239,7 @@ impl Batalha {
             quer_golpe: false,
             mira_x: 0.0,
             mira_y: 0.0,
+            recuo: 0,
         };
         if self.postura[i] == CAIDO || self.condicao[i] != CONSCIENTE {
             p.fuga = 0;
@@ -237,6 +255,7 @@ impl Batalha {
 
         // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
+        let mut frente_recua = false;
         self.grade.vizinhos(xi, yi, 1, |j| {
             if j == i || self.lado[j] != self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
                 return;
@@ -246,6 +265,12 @@ impl Batalha {
                 companheiros += 1;
                 if self.fuga[j] != 0 {
                     fugindo += 1;
+                }
+                // Companheiro logo à frente (na direção da ordem), recuando.
+                let adiante = -(dx * ux + dy * uy);
+                let lateral = (dx * uy - dy * ux).abs();
+                if self.recuo[j] != 0 && adiante > 0.0 && lateral < self.ombro[i] + self.raio[i] + self.ombro[j] + self.raio[j] {
+                    frente_recua = true;
                 }
             }
         });
@@ -304,7 +329,8 @@ impl Batalha {
         });
 
         // Medo: alvo pelas ameaças, puxado pela coragem; alívio dos amigos.
-        let recuo = (-(self.vx[i] * self.fx[i] + self.vy[i] * self.fy[i])).max(0.0);
+        // Ser empurrado para trás: só o recuo que ele não quis (velocidade além da desejada, para trás).
+        let recuo = (-((self.vx[i] - self.alvo_vx[i]) * self.fx[i] + (self.vy[i] - self.alvo_vy[i]) * self.fy[i])).max(0.0);
         let ameaca = PESO_DOR * self.dor[i]
             + PESO_PRESSAO * ((self.carga_peito[i] - 300.0).max(0.0) / 1000.0)
             + PESO_FUGA_PERTO * (fugindo as f32 / companheiros.max(1) as f32)
@@ -327,6 +353,7 @@ impl Batalha {
         }
 
         if p.fuga != 0 {
+            p.recuo = 0;
             // Corre para longe do inimigo que vê; sem inimigo à vista, para trás.
             let (mut dx, mut dy) = (-ux, -uy);
             if deles.em_pe > 0 {
@@ -342,6 +369,28 @@ impl Batalha {
             p.alvo_vy = dy * V_CORRIDA;
             p.esforco = 1.0;
             p.empurra = true;
+            return p;
+        }
+
+        // Pulso de luta: recua para fora do alcance, descansa e volta.
+        let alcance_inimigo = alcance; // mesma lança dos dois lados na etapa 1
+        let em_contato = dist_inimigo < alcance_inimigo + FOLGA_PAUSA;
+        let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
+        let descansado =
+            self.cansaco[i] < CANSACO_VOLTA && p.medo < MEDO_VOLTA * limiar && self.dor[i] < DOR_PAUSA;
+        p.recuo = if self.recuo[i] == 0 {
+            ((em_contato && precisa) || frente_recua) as u8
+        } else {
+            (!descansado || frente_recua) as u8
+        };
+        if p.recuo != 0 {
+            // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
+            if em_contato {
+                p.alvo_vx = -ux * V_RECUO;
+                p.alvo_vy = -uy * V_RECUO;
+            }
+            p.esforco = 0.3;
+            p.empurra = false;
             return p;
         }
 

@@ -29,7 +29,7 @@ const SEMENTE: u64 = 1415;
 struct Inst {
     pos: [f32; 2],
     dir: [f32; 2],
-    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido.
+    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando.
     estado: u32,
     carga: f32,
     medo: f32,
@@ -338,7 +338,8 @@ impl App {
                     | (b.postura[i] as u32) << 2
                     | (b.condicao[i] as u32) << 3
                     | ((b.fuga[i] != 0) as u32) << 5
-                    | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6,
+                    | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6
+                    | ((b.recuo[i] != 0) as u32) << 7,
                 carga: b.carga_peito[i],
                 medo: b.medo[i],
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
@@ -358,10 +359,11 @@ impl App {
             let (caidos, desmaiados, mortos) = self.batalha.contagem();
             let fugindo = self.batalha.fugindo();
             let feridos = self.batalha.feridos();
+            let recuando = self.batalha.recuando();
             let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
-                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · fugindo {fugindo}\n\
+                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo}\n\
                  {:.0} qps · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
                 self.tempo_sim,
@@ -372,7 +374,7 @@ impl App {
                 self.ms_quadro,
                 100.0 / self.escala,
                 match self.modo {
-                    0 => "lado e condição (amarelo: fugindo)",
+                    0 => "lado e condição (amarelo: fugindo; claro: recuando)",
                     1 => "pressão no peito",
                     2 => "medo",
                     _ => "sangue perdido",
