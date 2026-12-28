@@ -36,7 +36,7 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 **Meta proposta** (estimativa até medir): 20 mil em tempo real usando até 4 dos 8 núcleos de desempenho do PC de meta; desenho a 60 quadros por segundo no p95.
 
 - **1a. Base** — feita. Ver `CLAUDE.md`.
-- **1b. Corpo e empurrão.** Cada homem como dois círculos (ombros mais largos que o peito), massa do corpo mais equipamento, aceleração limitada pela perna, atrito, queda quando a força passa do equilíbrio, caído vira obstáculo, sufocamento sob pressão prolongada. Fileiras de trás empurram por urgência individual. Testes:
+- **1b. Corpo e empurrão.** Dividida em 1b.1 (corpo, contato, pernas, vontade, pressão, coluna; feita, ver `CLAUDE.md`) e 1b.2 (quedas, caídos como obstáculo, sufocamento, velocidade × densidade). Cada homem como dois círculos (ombros mais largos que o peito), massa do corpo mais equipamento, aceleração limitada pela perna, atrito, queda quando a força passa do equilíbrio, caído vira obstáculo, sufocamento sob pressão prolongada. Fileiras de trás empurram por urgência individual. Testes:
   - coluna de 50 fileiras contra uma parede: a força chega à frente? Em quanto tempo?
   - velocidade × densidade comparada com medições de multidões reais (Weidmann; Fruin; Helbing, turbulência de multidão). Números a conferir nas fontes, mais de uma fonte por medida.
   - densidade máxima e esmagamento.

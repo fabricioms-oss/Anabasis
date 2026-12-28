@@ -3,6 +3,7 @@
 //! Sem argumentos (duplo clique no Windows): confere o determinismo e mede 20 mil homens
 //! com 1, 4 e todos os núcleos, depois espera Enter.
 //! Com argumentos: `bancada --homens 20000 --passos 300 --nucleos 4 --semente 1415`.
+//! `bancada --coluna`: coluna de 1 a 50 fileiras empurrando contra uma parede.
 
 use std::io::BufRead;
 
@@ -25,6 +26,24 @@ fn main() {
         }
         println!("Pressione Enter para sair.");
         let _ = std::io::stdin().lock().lines().next();
+        return;
+    }
+
+    if args.iter().any(|a| a == "--coluna") {
+        // Coluna de 6 homens de largura contra uma parede, esforço máximo, 15 s.
+        for fileiras in [1, 2, 5, 10, 20, 50] {
+            let c = sim::medir_coluna(fileiras, 6, 1415, 1.0, 15.0);
+            println!(
+                "coluna fileiras={} forca_frente_N={:.0} soma_pernas_N={:.0} razao={:.3} t90_s={:.2} vmax={:.3} compressao_max_cm={:.1}",
+                c.fileiras,
+                c.forca_frente,
+                c.soma_pernas,
+                c.forca_frente / c.soma_pernas,
+                c.t90,
+                c.vmax,
+                c.compressao_max * 100.0
+            );
+        }
         return;
     }
 
