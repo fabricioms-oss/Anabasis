@@ -35,7 +35,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
-1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve (feita) · 1f bateria e medição (feita; falta a medida no PC de meta).
+1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve (feita) · 1f bateria e medição (feita).
 2. Ordens que viajam pelo campo.
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
@@ -101,8 +101,9 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Mesmo número, 50 × 40 contra 200 × 10 (2 mil cada), 4 sementes: ninguém quebra; o largo perde 1,5% a 2,5% e o fundo cerca de 1%. O largo não envolve o fundo pelos lados.
   - Pânico: nos lados que quebraram, os 50 primeiros a fugir estavam espalhados por toda a frente (desvio de 14 a 34 m numa frente de 89 m, perto do que daria ao acaso), e a fração fugindo quase não muda na quebra (0,20 → 0,22 → 0,22). A quebra vem do desgaste (caídos, feridos, cansados), não de uma debandada que nasce num ponto e se espalha.
   - Escala, nuvem, 2 núcleos (ms por passo, mediana / p95; ms médio de mente / corpo / combate; memória estimada): 5 mil 3,65 / 5,25 (0,56 / 2,73 / 0,29; 2,9 MB); 10 mil 7,24 / 10,65 (1,07 / 5,82 / 0,56; 5,7 MB); 20 mil 13,94 / 17,58 (1,89 / 10,75 / 0,93; 11,4 MB); 30 mil 21,11 / 27,17 (2,92 / 17,19 / 1,36; 17,1 MB). Cresce em linha reta; o corpo é cerca de 77% do passo. Impressão digital da cena padrão sem mudança (3c11789544a1631a).
+  - PC de meta, fim da etapa 1 (mediana / p95): 20 mil com 1 núcleo 8,92 / 12,69 ms; 4 núcleos 3,23 / 4,47 ms; 20 núcleos 2,83 / 3,30 ms. Escala com 20 núcleos: 5 mil 1,17 / 1,49 (mente 0,23, corpo 0,79, combate 0,18); 10 mil 1,79 / 2,19; 30 mil 3,94 / 4,65 (0,80 / 2,58 / 0,60). 30 mil usam 14% dos 33 ms do passo; 20 mil com 4 núcleos, 10%. Impressão digital igual à da nuvem. Falta: quadros por segundo do `anabasis.exe` perto do choque.
   - Correções propostas (esperam aprovação): (1) pulsos de luta: quem está cansado ou com medo, sem chegar a fugir, recua para fora do alcance e volta depois, em vez de ficar colado; deve baixar o esmagamento e alongar a luta; (2) debandada local: o contágio a meia distância e a perda de amigos ainda não fazem o pânico nascer num trecho e correr pela linha; (3) perseguição: quem vence não persegue nem ataca as costas de quem foge, por isso o vencido morre pouco; (4) envolvimento: a linha mais larga não vira para atacar pelos lados; (5) custo: o corpo pode pular subpassos para quem não está em contato.
-- Próximo: medida da 1f no PC de meta; depois, as correções aprovadas ou a etapa 2.
+- Próximo: as correções aprovadas pelo Fabricio ou a etapa 2.
 
 ## Commits
 Terminar a mensagem de commit com:
