@@ -10,7 +10,7 @@
 //! comandantes (etapa 2).
 
 use crate::corpo::CAIDO_RAIO;
-use crate::{Batalha, CAIDO, CONSCIENTE, DT, EM_PE};
+use crate::{Batalha, CAIDO, CONSCIENTE, DT, EM_PE, MORTO};
 
 // ---------- Cansaço ----------
 
@@ -43,8 +43,10 @@ pub const MEDO_DESCE_S: f32 = 15.0;
 /// Pressão no peito acima de 300 N, por kN. Estimativa.
 pub const PESO_PRESSAO: f32 = 0.3;
 /// Fração dos vizinhos imediatos fugindo: o contágio. O pânico se espalha pelos vizinhos como
-/// contágio, somando o efeito de cada um que mostra medo (Cornes, Frank e Dorso 2018). Estimativa.
-pub const PESO_FUGA_PERTO: f32 = 2.0;
+/// contágio, somando o efeito de cada um que mostra medo (Cornes, Frank e Dorso 2018). Valor ajustado no
+/// teste de contágio (1d.0): com 2,0 a disciplina quase não fazia diferença; com 4,0 até os muito
+/// disciplinados debandavam.
+pub const PESO_FUGA_PERTO: f32 = 3.0;
 /// Fração dos companheiros à vista (15 m) fugindo. Estimativa.
 pub const PESO_FUGA_VISTA: f32 = 0.8;
 /// Fração dos companheiros à vista caídos, desmaiados ou mortos. Estimativa.
@@ -57,6 +59,10 @@ pub const PESO_RECUO: f32 = 0.4;
 pub const PESO_SOZINHO: f32 = 0.3;
 /// Cada amigo em pé a menos de 1,5 m tira isto do medo (até 3 amigos). Estimativa.
 pub const ALIVIO_AMIGO: f32 = 0.12;
+
+/// Dor (de 0 a 1) assusta. Raiva (de 0 a 1) abafa o medo. Estimativas.
+pub const PESO_DOR: f32 = 0.5;
+pub const ALIVIO_RAIVA: f32 = 0.3;
 
 /// Medo acima do qual o homem foge: 0,45 com disciplina 0 até 0,9 com disciplina 1. Estimativa.
 pub fn limiar_fuga(disciplina: f32) -> f32 {
@@ -79,6 +85,10 @@ pub const DIST_CUIDADO: f32 = 1.5;
 pub const RAIO_PERTO: f32 = 1.5;
 /// Lado da célula do resumo do campo.
 pub const CELULA_CAMPO: f32 = 5.0;
+/// Cada homem pensa a cada 3 passos (10 vezes por segundo, perto do tempo de reação humano de 0,1 a
+/// 0,3 s), em vez de 30. Os homens se revezam pelo índice, para o custo ficar igual em todo passo.
+pub const PENSA_A_CADA: u64 = 3;
+pub const DT_PENSAR: f32 = DT * PENSA_A_CADA as f32;
 
 /// Resultado do pensamento de um homem num passo.
 #[derive(Clone, Copy, Default)]
@@ -89,6 +99,9 @@ pub(crate) struct Pensamento {
     pub empurra: bool,
     pub medo: f32,
     pub fuga: u8,
+    pub quer_golpe: bool,
+    pub mira_x: f32,
+    pub mira_y: f32,
 }
 
 /// Resumo de uma célula de 5 m para um lado.
@@ -185,6 +198,20 @@ pub(crate) fn cansar(cansaco: f32, uso: f32, em_pe: bool) -> f32 {
 impl Batalha {
     /// O que o homem i quer fazer neste passo.
     pub(crate) fn pensar(&self, i: usize) -> Pensamento {
+        if !(self.passo + i as u64).is_multiple_of(PENSA_A_CADA) {
+            // Não é a vez dele: mantém a vontade do último pensamento.
+            return Pensamento {
+                alvo_vx: self.alvo_vx[i],
+                alvo_vy: self.alvo_vy[i],
+                esforco: self.esforco[i],
+                empurra: self.empurra[i],
+                medo: self.medo[i],
+                fuga: self.fuga[i],
+                quer_golpe: self.quer_golpe[i],
+                mira_x: self.mira_x[i],
+                mira_y: self.mira_y[i],
+            };
+        }
         let mut p = Pensamento {
             alvo_vx: 0.0,
             alvo_vy: 0.0,
@@ -192,6 +219,9 @@ impl Batalha {
             empurra: false,
             medo: self.medo[i],
             fuga: self.fuga[i],
+            quer_golpe: false,
+            mira_x: 0.0,
+            mira_y: 0.0,
         };
         if self.postura[i] == CAIDO || self.condicao[i] != CONSCIENTE {
             p.fuga = 0;
@@ -240,14 +270,21 @@ impl Batalha {
 
         // Inimigo mais perto à frente (só procura quando há inimigo à vista).
         let mut dist_inimigo = f32::MAX;
+        let alcance = crate::combate::alcance(self.fichas[i].equipamento.lanca_m);
+        let mut mira: Option<(f32, f32, f32)> = None;
         if deles.em_pe > 0 {
+            let (fxi, fyi) = (self.fx[i], self.fy[i]);
             self.grade.vizinhos(xi, yi, 3, |j| {
-                if self.lado[j] == self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
+                if self.lado[j] == self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] == MORTO {
                     return;
                 }
                 let (dx, dy) = self.rel(j, i);
+                let d = (dx * dx + dy * dy).sqrt();
                 if dx * ux + dy * uy > 0.0 {
-                    dist_inimigo = dist_inimigo.min((dx * dx + dy * dy).sqrt());
+                    dist_inimigo = dist_inimigo.min(d);
+                }
+                if d > 1e-3 && d < alcance + 0.3 && (dx * fxi + dy * fyi) / d > crate::combate::COS_MIRA && mira.is_none_or(|(_, _, m)| d < m) {
+                    mira = Some((dx / d, dy / d, d));
                 }
             });
         }
@@ -268,16 +305,18 @@ impl Batalha {
 
         // Medo: alvo pelas ameaças, puxado pela coragem; alívio dos amigos.
         let recuo = (-(self.vx[i] * self.fx[i] + self.vy[i] * self.fy[i])).max(0.0);
-        let ameaca = PESO_PRESSAO * ((self.carga_peito[i] - 300.0).max(0.0) / 1000.0)
+        let ameaca = PESO_DOR * self.dor[i]
+            + PESO_PRESSAO * ((self.carga_peito[i] - 300.0).max(0.0) / 1000.0)
             + PESO_FUGA_PERTO * (fugindo as f32 / companheiros.max(1) as f32)
             + PESO_FUGA_VISTA * (meus.fugindo as f32 / meus.em_pe.max(1) as f32)
             + PESO_QUEDA * (meus.caidos as f32 / vistos)
             + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
             + PESO_RECUO * recuo
             + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 };
-        let alvo_medo = (ameaca * (1.3 - f.coragem) - ALIVIO_AMIGO * amigos.min(3) as f32).clamp(0.0, 1.0);
+        let alvo_medo = (ameaca * (1.3 - f.coragem) - ALIVIO_AMIGO * amigos.min(3) as f32 - ALIVIO_RAIVA * self.raiva[i])
+            .clamp(0.0, 1.0);
         let tau = if alvo_medo > p.medo { MEDO_SOBE_S } else { MEDO_DESCE_S };
-        p.medo += (alvo_medo - p.medo) * (DT / tau).min(1.0);
+        p.medo += (alvo_medo - p.medo) * (DT_PENSAR / tau).min(1.0);
 
         // Fuga: entra acima do limiar; sai quando acalma e não vê inimigo.
         let limiar = limiar_fuga(f.disciplina);
@@ -319,6 +358,11 @@ impl Batalha {
         p.esforco = (self.ordem_esforco[i] * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
             .clamp(0.0, 1.0);
         p.empurra = self.ordem_empurra[i];
+        if let Some((mx, my, _)) = mira {
+            p.quer_golpe = true;
+            p.mira_x = mx;
+            p.mira_y = my;
+        }
         p
     }
 }

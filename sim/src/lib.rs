@@ -10,6 +10,7 @@
 //! espaço livre à frente. A vontade (para onde andar, se empurra, com quanto esforço) ainda é fixa por
 //! cenário; a mente entra na 1c.
 
+pub mod combate;
 pub mod corpo;
 mod grade;
 pub mod mente;
@@ -17,6 +18,7 @@ pub mod mente;
 use corpo::*;
 use ficha::Homem;
 use grade::{Grade, CELULA};
+use combate::Acao;
 use mente::{Campo, Pensamento};
 #[cfg(feature = "paralelo")]
 use rayon::prelude::*;
@@ -115,6 +117,31 @@ pub struct Batalha {
     pub ordem_empurra: Vec<bool>,
     /// Índices dos amigos na batalha (u32::MAX = vazio).
     amigos: Vec<[u32; 4]>,
+    /// Fileira na formação inicial (0 = frente).
+    pub fila: Vec<u16>,
+    // Combate (1d).
+    /// Guarda, estocada ou recuperação, e o tempo que falta.
+    pub acao: Vec<u8>,
+    acao_t: Vec<f32>,
+    /// Direção da estocada em curso.
+    golpe_x: Vec<f32>,
+    golpe_y: Vec<f32>,
+    /// Inimigo escolhido pela mente: se quer estocar e para onde.
+    quer_golpe: Vec<bool>,
+    mira_x: Vec<f32>,
+    mira_y: Vec<f32>,
+    /// Gravidade da ferida por região (cabeça, tronco, braço esq., braço dir., perna esq., perna dir.).
+    pub ferida: Vec<[f32; combate::REGIOES]>,
+    /// Sangramento (L/s) e sangue perdido (L).
+    pub sangra: Vec<f32>,
+    pub sangue_perdido: Vec<f32>,
+    /// Dor e raiva de 0 a 1.
+    pub dor: Vec<f32>,
+    pub raiva: Vec<f32>,
+    /// Estocadas dadas e golpes que feriram, por homem; feridas em companheiros, no total.
+    pub estocadas: Vec<u32>,
+    pub acertos: Vec<u32>,
+    pub fogo_amigo: u64,
     // Vontade do momento: sai da mente (1c) ou, sem mente, é a própria ordem.
     pub alvo_vx: Vec<f32>,
     pub alvo_vy: Vec<f32>,
@@ -133,6 +160,8 @@ pub struct Batalha {
     pub fisiologia: bool,
     /// Liga a mente (1c). Desligada, a vontade é a ordem do cenário (testes da 1b).
     pub mente: bool,
+    /// Liga o combate (1d).
+    pub combate: bool,
     /// Comprimento do campo em y quando periódico (0 = não é).
     pub periodo_y: f32,
     grade: Grade,
@@ -140,12 +169,13 @@ pub struct Batalha {
     lista_caidos: Vec<u32>,
     campo: Campo,
     pensamentos: Vec<Pensamento>,
+    acoes: Vec<Acao>,
     novo: Vec<Novo>,
 }
 
 impl Batalha {
     fn vazia(semente: u64) -> Self {
-        Batalha { semente, fisiologia: true, mente: true, ..Default::default() }
+        Batalha { semente, fisiologia: true, mente: true, combate: true, ..Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -186,6 +216,25 @@ impl Batalha {
         }
         self.fuga.push(0);
         self.amigos.push([u32::MAX; 4]);
+        self.fila.push(0);
+        self.acao.push(combate::GUARDA);
+        self.quer_golpe.push(false);
+        for v in [
+            &mut self.acao_t,
+            &mut self.golpe_x,
+            &mut self.golpe_y,
+            &mut self.mira_x,
+            &mut self.mira_y,
+            &mut self.sangra,
+            &mut self.sangue_perdido,
+            &mut self.dor,
+            &mut self.raiva,
+        ] {
+            v.push(0.0);
+        }
+        self.ferida.push([0.0; combate::REGIOES]);
+        self.estocadas.push(0);
+        self.acertos.push(0);
         self.ordem_vx.push(alvo.0);
         self.ordem_vy.push(alvo.1);
         self.ordem_esforco.push(esforco);
@@ -213,6 +262,7 @@ impl Batalha {
             let s = if lado == 0 { 1.0 } else { -1.0 };
             let y = -s * (10.0 + fila * espaco);
             b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
+            *b.fila.last_mut().expect("homem") = (k / largura) as u16;
         }
         b.fazer_amigos(por_lado, largura);
         b
@@ -273,6 +323,7 @@ impl Batalha {
                 Parede { px: meia, py: 0.0, nx: -1.0, ny: 0.0, medida: false },
             ],
             mente: false,
+            combate: false,
             ..Batalha::vazia(semente)
         };
         for f in 0..fileiras {
@@ -303,6 +354,7 @@ impl Batalha {
             ],
             periodo_y: comprimento,
             mente: false,
+            combate: false,
             ..Batalha::vazia(semente)
         };
         for k in 0..faixas {
@@ -358,6 +410,9 @@ impl Batalha {
             self.empurra[i] = p.empurra;
             self.medo[i] = p.medo;
             self.fuga[i] = p.fuga;
+            self.quer_golpe[i] = p.quer_golpe;
+            self.mira_x[i] = p.mira_x;
+            self.mira_y[i] = p.mira_y;
         }
         self.pensamentos = ps;
     }
@@ -409,6 +464,19 @@ impl Batalha {
             for i in 0..self.homens() {
                 self.cansaco[i] = mente::cansar(self.cansaco[i], self.uso_perna[i], self.postura[i] == EM_PE);
             }
+        }
+        if self.combate {
+            let mut acoes = std::mem::take(&mut self.acoes);
+            let b = &*self;
+            #[cfg(feature = "paralelo")]
+            (0..b.homens()).into_par_iter().map(|i| b.combater(i)).collect_into_vec(&mut acoes);
+            #[cfg(not(feature = "paralelo"))]
+            {
+                acoes.clear();
+                acoes.extend((0..b.homens()).map(|i| b.combater(i)));
+            }
+            self.ferir_e_sangrar(&acoes);
+            self.acoes = acoes;
         }
         self.passo += 1;
     }
@@ -480,7 +548,9 @@ impl Batalha {
         if self.fisiologia {
             (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga);
         }
-        let mut tempo_livre = if carga == 0.0 && condicao == CONSCIENTE { self.tempo_livre[i] + H } else { 0.0 };
+        let perna_boa = self.ferida[i][combate::PERNA_ESQ].max(self.ferida[i][combate::PERNA_DIR]) < combate::MEMBRO_INUTIL;
+        let mut tempo_livre =
+            if carga == 0.0 && condicao == CONSCIENTE && perna_boa { self.tempo_livre[i] + H } else { 0.0 };
         let mut postura = CAIDO;
         let (mut fx, mut fy) = (self.fx[i], self.fy[i]);
         if tempo_livre >= LEVANTAR_S {
@@ -624,7 +694,8 @@ impl Batalha {
         // Desmaiado ou morto em pé: os pés só seguram pelo atrito.
         let m = self.massa[i];
         let consciente = self.condicao[i] == CONSCIENTE;
-        let perna = self.perna[i] * (1.0 - mente::PERDA_MAX * self.cansaco[i]);
+        let ferida_perna = self.ferida[i][combate::PERNA_ESQ].max(self.ferida[i][combate::PERNA_DIR]);
+        let perna = self.perna[i] * (1.0 - mente::PERDA_MAX * self.cansaco[i]) * (1.0 - ferida_perna);
         let (alvo, lim) = if consciente {
             let mut alvo = (ax_d, ay_d);
             if !self.empurra[i] && livre < f32::MAX {
@@ -780,14 +851,14 @@ impl Batalha {
             h ^= b as u64;
             h = h.wrapping_mul(0x0100_0000_01b3);
         };
-        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar, &self.medo, &self.cansaco] {
+        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar, &self.medo, &self.cansaco, &self.sangue_perdido] {
             for f in v.iter() {
                 for b in f.to_bits().to_le_bytes() {
                     mistura(b);
                 }
             }
         }
-        for v in [&self.postura, &self.condicao, &self.fuga] {
+        for v in [&self.postura, &self.condicao, &self.fuga, &self.acao] {
             for &b in v.iter() {
                 mistura(b);
             }
@@ -799,6 +870,11 @@ impl Batalha {
         (0..self.homens())
             .map(|i| (self.vx[i] * self.vx[i] + self.vy[i] * self.vy[i]).sqrt())
             .fold(0.0, f32::max)
+    }
+
+    /// Quantos têm alguma ferida.
+    pub fn feridos(&self) -> usize {
+        self.ferida.iter().filter(|f| f.iter().any(|&g| g > 0.0)).count()
     }
 
     /// Quantos estão fugindo.
@@ -979,7 +1055,35 @@ mod testes {
     fn disciplina_segura_o_contagio() {
         let baixa = medir_contagio(0.1, 1415);
         let alta = medir_contagio(0.9, 1415);
-        assert!(baixa > alta + 20, "fugiram {baixa} com disciplina baixa e {alta} com alta");
+        assert!(baixa > 3 * alta, "fugiram {baixa} com disciplina baixa e {alta} com alta");
+    }
+
+    #[test]
+    fn duelo_fere() {
+        let com_ferida = (1..=20).filter(|&s| !medir_duelo(s, 60).0.is_nan()).count();
+        assert!(com_ferida >= 15, "só {com_ferida} de 20 duelos tiveram ferida em 60 s");
+    }
+
+    #[test]
+    fn so_a_frente_luta_e_fogo_amigo_e_raro() {
+        let mut b = Batalha::nova(4000, 1415);
+        for _ in 0..(40 * HZ) {
+            b.passo();
+        }
+        let (mut frente, mut n_frente, mut fundo, mut n_fundo) = (0u64, 0u64, 0u64, 0u64);
+        for i in 0..b.homens() {
+            if b.fila[i] == 0 {
+                frente += b.estocadas[i] as u64;
+                n_frente += 1;
+            } else if b.fila[i] >= 7 {
+                fundo += b.estocadas[i] as u64;
+                n_fundo += 1;
+            }
+        }
+        let (taxa_frente, taxa_fundo) = (frente as f32 / n_frente as f32, fundo as f32 / n_fundo.max(1) as f32);
+        assert!(taxa_frente > 3.0 * taxa_fundo, "frente {taxa_frente} por homem, fundo {taxa_fundo}");
+        let acertos: u64 = b.acertos.iter().map(|&a| a as u64).sum();
+        assert!(acertos > 0 && b.fogo_amigo * 10 < acertos, "fogo amigo {} de {acertos}", b.fogo_amigo);
     }
 
     #[test]
@@ -1042,4 +1146,49 @@ pub fn medir_cena(homens: usize, segundos: usize, cada: usize, mente: bool) -> V
         }
     }
     linhas
+}
+
+impl Batalha {
+    /// Dois homens frente a frente a 1,8 m, parados, prontos para lutar.
+    pub fn duelo(semente: u64) -> Self {
+        let mut b = Batalha::vazia(semente);
+        b.por(Homem::gerar(0, semente), 0.0, -0.9, (0.0, 1.0), 0, (0.0, 0.0), 0.5, false);
+        b.por(Homem::gerar(1, semente), 0.0, 0.9, (0.0, -1.0), 1, (0.0, 0.0), 0.5, false);
+        b
+    }
+
+    /// Por lado: (em pé e conscientes, feridos, mortos, fugindo).
+    pub fn por_lado(&self) -> [(usize, usize, usize, usize); 2] {
+        let mut r = [(0, 0, 0, 0); 2];
+        for i in 0..self.homens() {
+            let l = &mut r[self.lado[i] as usize & 1];
+            if self.postura[i] == EM_PE && self.condicao[i] == CONSCIENTE {
+                l.0 += 1;
+            }
+            if self.ferida[i].iter().any(|&g| g > 0.0) {
+                l.1 += 1;
+            }
+            if self.condicao[i] == MORTO {
+                l.2 += 1;
+            }
+            if self.fuga[i] != 0 {
+                l.3 += 1;
+            }
+        }
+        r
+    }
+}
+
+/// Duelo: segundos até a primeira ferida (NaN se nenhuma), mortos de cada lado e quem ficou em pé, em `segundos`.
+pub fn medir_duelo(semente: u64, segundos: usize) -> (f32, [usize; 2], [bool; 2]) {
+    let mut b = Batalha::duelo(semente);
+    let mut primeira = f32::NAN;
+    for p in 0..segundos * HZ as usize {
+        b.passo();
+        if primeira.is_nan() && b.feridos() > 0 {
+            primeira = (p + 1) as f32 / HZ as f32;
+        }
+    }
+    let l = b.por_lado();
+    (primeira, [l[0].2, l[1].2], [l[0].0 > 0, l[1].0 > 0])
 }

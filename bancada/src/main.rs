@@ -6,6 +6,7 @@
 //! `bancada --coluna`: coluna de 1 a 50 fileiras empurrando contra uma parede.
 //! `bancada --corredor`: velocidade × densidade num corredor, comparada com Weidmann.
 //! `bancada --mente`: cena padrão com e sem mente, contágio do medo e cansaço.
+//! `bancada --combate`: duelos, cena padrão por 120 s, estocadas por fileira, motivos das mortes.
 
 use std::io::BufRead;
 
@@ -71,6 +72,50 @@ fn main() {
         let pico = serie.iter().copied().fold(0.0, f32::max);
         let metade = serie.iter().position(|&f| f < 0.5 * pico).map(|s| s + 1);
         println!("cansaco forca_por_segundo_N={:?} pico={pico:.0} cai_a_metade_em_s={metade:?}", serie.iter().map(|f| f.round() as i32).collect::<Vec<_>>());
+        return;
+    }
+
+    if args.iter().any(|a| a == "--combate") {
+        // Duelos em 20 sementes.
+        let mut tempos = Vec::new();
+        let (mut mortes, mut empates) = ([0usize; 2], 0);
+        for semente in 1..=20 {
+            let (t, m, de_pe) = sim::medir_duelo(semente, 60);
+            if !t.is_nan() {
+                tempos.push(t);
+            }
+            mortes[0] += m[0];
+            mortes[1] += m[1];
+            if de_pe[0] && de_pe[1] {
+                empates += 1;
+            }
+        }
+        tempos.sort_by(|a, b| a.total_cmp(b));
+        let mediana = tempos.get(tempos.len() / 2).copied().unwrap_or(f32::NAN);
+        println!("duelo 20 sementes 60 s: com ferida {} · 1a ferida mediana {mediana:.1} s · mortos azul {} vermelho {} · os dois ainda de pé em {empates}", tempos.len(), mortes[0], mortes[1]);
+        // Cena padrão por 120 s.
+        let mut b = sim::Batalha::nova(20000, 1415);
+        for s in 1..=120 {
+            for _ in 0..sim::HZ {
+                b.passo();
+            }
+            if s % 10 == 0 {
+                let l = b.por_lado();
+                println!("cena t={s}s azul(de pé {} feridos {} mortos {} fugindo {}) vermelho(de pé {} feridos {} mortos {} fugindo {}) fogo_amigo={}", l[0].0, l[0].1, l[0].2, l[0].3, l[1].0, l[1].1, l[1].2, l[1].3, b.fogo_amigo);
+            }
+        }
+        let mut por_fila = [0u64; 8];
+        for i in 0..b.homens() {
+            por_fila[(b.fila[i] as usize).min(7)] += b.estocadas[i] as u64;
+        }
+        println!("estocadas por fileira inicial (0 = frente, 7 = 7 ou mais): {por_fila:?}");
+        let mut motivos = [0usize; 4];
+        for i in 0..b.homens() {
+            if b.condicao[i] == sim::MORTO {
+                motivos[(b.motivo[i] as usize).min(3)] += 1;
+            }
+        }
+        println!("mortos por motivo: sufocado {} sangramento {} golpe {}", motivos[1], motivos[2], motivos[3]);
         return;
     }
 

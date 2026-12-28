@@ -6,7 +6,7 @@ struct Camera {
     centro: vec2<f32>,
     tela: vec2<f32>,
     escala: f32, // pixels por metro
-    modo: u32,   // 0 lado e condição, 1 pressão no peito, 2 medo
+    modo: u32,   // 0 lado e condição, 1 pressão no peito, 2 medo, 3 sangue perdido
     _p0: u32,
     _p1: u32,
 };
@@ -19,6 +19,7 @@ struct Saida {
     @location(1) @interpolate(flat) estado: u32,
     @location(2) carga: f32,
     @location(3) medo: f32,
+    @location(4) sangue: f32,
 };
 
 @vertex
@@ -29,6 +30,7 @@ fn vs(
     @location(2) estado: u32,
     @location(3) carga: f32,
     @location(4) medo: f32,
+    @location(5) sangue: f32,
 ) -> Saida {
     var cantos = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
@@ -52,6 +54,7 @@ fn vs(
     o.estado = estado;
     o.carga = carga;
     o.medo = medo;
+    o.sangue = sangue;
     return o;
 }
 
@@ -70,6 +73,7 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     let caido = ((i.estado >> 2u) & 1u) == 1u;
     let condicao = (i.estado >> 3u) & 3u;
     let fugindo = ((i.estado >> 5u) & 1u) == 1u;
+    let ferido = ((i.estado >> 6u) & 1u) == 1u;
 
     var cor = select(vec3<f32>(0.32, 0.52, 0.95), vec3<f32>(0.92, 0.34, 0.26), lado == 1u);
     if (caido) {
@@ -80,6 +84,9 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     }
     if (condicao == 2u) {
         cor = vec3<f32>(0.10, 0.09, 0.09) + cor * 0.15;
+    }
+    if (ferido && condicao != 2u) {
+        cor = mix(cor, vec3<f32>(0.55, 0.0, 0.0), 0.45);
     }
     if (fugindo) {
         cor = mix(cor, vec3<f32>(1.0, 0.88, 0.2), 0.7);
@@ -98,6 +105,12 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
         if (i.carga > 6000.0) {
             cor = vec3<f32>(1.0, 1.0, 1.0);
         }
+    }
+
+    if (cam.modo == 3u) {
+        // Sangue perdido: cinza sem perda, vermelho-escuro em 50% (morte).
+        let t = clamp(i.sangue / 0.5, 0.0, 1.0);
+        cor = mix(vec3<f32>(0.25, 0.25, 0.25), vec3<f32>(0.75, 0.0, 0.0), t);
     }
 
     if (cam.escala < 6.0) {

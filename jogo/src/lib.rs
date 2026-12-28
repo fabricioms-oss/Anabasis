@@ -3,7 +3,7 @@
 //! 1e: 20 mil homens da cena padrão, cada um desenhado como silhueta plana provisória (ombros e
 //! cabeça em pé, corpo deitado quando caído). Cor por lado; desmaiado claro; morto escuro.
 //! Roda do mouse: zoom contínuo em volta do cursor. Arrastar: mover. P: pressão no peito. M: medo.
-//! R: recomeçar.
+//! S: sangue perdido. R: recomeçar.
 //! O tempo nunca para: não há pausa.
 
 use std::cell::RefCell;
@@ -23,16 +23,18 @@ const VERSAO: &str = match option_env!("ANABASIS_VERSAO") {
 const HOMENS: usize = 20000;
 const SEMENTE: u64 = 1415;
 
-/// Dados de um homem para a placa de vídeo (28 bytes).
+/// Dados de um homem para a placa de vídeo (32 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Inst {
     pos: [f32; 2],
     dir: [f32; 2],
-    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo.
+    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido.
     estado: u32,
     carga: f32,
     medo: f32,
+    /// Fração do sangue perdida.
+    sangue: f32,
 }
 
 #[repr(C)]
@@ -126,7 +128,7 @@ impl Gpu {
             bind_group_layouts: &[Some(&layout_grupo)],
             immediate_size: 0,
         });
-        let atributos = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32, 3 => Float32, 4 => Float32];
+        let atributos = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32, 3 => Float32, 4 => Float32, 5 => Float32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("homens"),
             layout: Some(&layout),
@@ -329,9 +331,11 @@ impl App {
                 estado: b.lado[i] as u32
                     | (b.postura[i] as u32) << 2
                     | (b.condicao[i] as u32) << 3
-                    | ((b.fuga[i] != 0) as u32) << 5,
+                    | ((b.fuga[i] != 0) as u32) << 5
+                    | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6,
                 carga: b.carga_peito[i],
                 medo: b.medo[i],
+                sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
             });
         }
         let (w, h) = self.tela();
@@ -347,12 +351,13 @@ impl App {
             self.hud_em = Instant::now();
             let (caidos, desmaiados, mortos) = self.batalha.contagem();
             let fugindo = self.batalha.fugindo();
+            let feridos = self.batalha.feridos();
             let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
-                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · fugindo {fugindo}\n\
+                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · fugindo {fugindo}\n\
                  passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
-                 roda: zoom · arrastar: mover · P: pressão no peito · M: medo · R: recomeçar",
+                 roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
                 self.tempo_sim,
                 self.tempo_real,
                 self.batalha.homens(),
@@ -362,7 +367,8 @@ impl App {
                 match self.modo {
                     0 => "lado e condição (amarelo: fugindo)",
                     1 => "pressão no peito",
-                    _ => "medo",
+                    2 => "medo",
+                    _ => "sangue perdido",
                 },
             );
             mostrar(self.janela.as_deref(), &texto);
@@ -483,6 +489,7 @@ impl ApplicationHandler<()> for App {
                         "r" | "R" => self.recomecar(),
                         "p" | "P" => self.modo = if self.modo == 1 { 0 } else { 1 },
                         "m" | "M" => self.modo = if self.modo == 2 { 0 } else { 2 },
+                        "s" | "S" => self.modo = if self.modo == 3 { 0 } else { 3 },
                         _ => {}
                     }
                 }
