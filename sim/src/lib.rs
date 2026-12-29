@@ -767,7 +767,13 @@ impl Batalha {
         // Giro: virar para onde quer andar; quem recua continua de frente para o inimigo.
         let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
         let vo = (ox * ox + oy * oy).sqrt();
-        let (ux, uy, vira) = if self.recuo[i] != 0 && vo > 1e-6 { (ox / vo, oy / vo, true) } else { (ux, uy, vd > 1e-6) };
+        let (ux, uy, vira) = if self.recuo[i] != 0 && vd > 1e-6 {
+            (-ux, -uy, true) // recua de costas: a frente fica contra quem ele deixa
+        } else if self.recuo[i] != 0 && vo > 1e-6 {
+            (ox / vo, oy / vo, true)
+        } else {
+            (ux, uy, vd > 1e-6)
+        };
         if consciente && vira {
             let seno = fxi * uy - fyi * ux;
             let erro = if fxi * ux + fyi * uy >= 0.0 {
@@ -1437,6 +1443,52 @@ pub fn medir_setor(semente: u64) -> String {
             linha += &format!(" {}={:.2}", FAIXAS[k].2, fugiu[k] as f32 / total[k] as f32);
         }
         linha += " |";
+    }
+    linha
+}
+
+/// Envolvimento: fundo 50 × 40 (azul) contra largo 200 × 10 (vermelho). Aos 30, 60, 90 e 120 s: frente,
+/// fundura e largura do bloco azul firme (percentis 2 e 98) e quantos vermelhos firmes estão colados aos
+/// flancos dele (até 2 m) ou atrás dele.
+pub fn medir_envolvimento(semente: u64) -> String {
+    let mut b = Batalha::frente(50, 40, 200, 10, semente);
+    let mut linha = format!("envolve semente={semente}");
+    let firme = |b: &Batalha, i: usize| b.postura[i] == EM_PE && b.condicao[i] == CONSCIENTE && b.fuga[i] == 0;
+    for t in [30u64, 60, 90, 120] {
+        while b.passo < t * 30 {
+            b.passo();
+        }
+        let (mut xs, mut ys) = (vec![], vec![]);
+        for i in 0..b.homens() {
+            if b.lado[i] == 0 && firme(&b, i) {
+                xs.push(b.x[i]);
+                ys.push(b.y[i]);
+            }
+        }
+        if xs.is_empty() {
+            break;
+        }
+        xs.sort_by(f32::total_cmp);
+        ys.sort_by(f32::total_cmp);
+        let q = |v: &Vec<f32>, f: f32| v[((v.len() - 1) as f32 * f) as usize];
+        let (x0, x1, yf, yt) = (q(&xs, 0.02), q(&xs, 0.98), q(&ys, 0.98), q(&ys, 0.02));
+        let (mut flanco, mut atras) = (0, 0);
+        for i in 0..b.homens() {
+            if b.lado[i] == 1 && firme(&b, i) {
+                let (x, y) = (b.x[i], b.y[i]);
+                if y < yf - 1.0 && y > yt && (x > x0 - 2.0 && x < x0 || x > x1 && x < x1 + 2.0) {
+                    flanco += 1;
+                }
+                if y < yt && x > x0 - 2.0 && x < x1 + 2.0 {
+                    atras += 1;
+                }
+            }
+        }
+        linha += &format!(
+            " | {t}s: frente {yf:.0} m, fundura {:.0} m, largura {:.0} m, colados ao flanco {flanco}, atrás {atras}",
+            yf - yt,
+            x1 - x0
+        );
     }
     linha
 }

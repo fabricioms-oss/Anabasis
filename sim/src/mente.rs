@@ -95,6 +95,8 @@ pub const MEDO_VOLTA: f32 = 0.3;
 pub const DOR_PAUSA: f32 = 0.5;
 pub const V_RECUO: f32 = 0.8;
 pub const FOLGA_PAUSA: f32 = 1.0;
+/// Só desvia da ordem quem vê os inimigos a mais de 30° dela (cosseno 0,87): na frente reta, segue reto.
+pub const COS_DESVIO: f32 = 0.87;
 
 // Perseguição. Em Mantineia (418 a.C.) os espartanos lutam longa e teimosamente até pôr o inimigo em
 // fuga, mas depois perseguem pouco tempo e pouca distância; parte dos vencidos morre pisoteada ao
@@ -264,6 +266,7 @@ impl Batalha {
         // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
         let mut frente_recua = false;
+        let mut tem_frente = false;
         self.grade.vizinhos(xi, yi, 1, |j| {
             if j == i || self.lado[j] != self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
                 return;
@@ -277,8 +280,9 @@ impl Batalha {
                 // Companheiro logo à frente (na direção da ordem), recuando.
                 let adiante = -(dx * ux + dy * uy);
                 let lateral = (dx * uy - dy * ux).abs();
-                if self.recuo[j] != 0 && adiante > 0.0 && lateral < self.ombro[i] + self.raio[i] + self.ombro[j] + self.raio[j] {
-                    frente_recua = true;
+                if adiante > 0.0 && lateral < self.ombro[i] + self.raio[i] + self.ombro[j] + self.raio[j] {
+                    tem_frente = true;
+                    frente_recua |= self.recuo[j] != 0;
                 }
             }
         });
@@ -306,6 +310,7 @@ impl Batalha {
         let alcance = crate::combate::alcance(self.fichas[i].equipamento.lanca_m);
         let mut mira: Option<(f32, f32, f32)> = None;
         let mut perseguido: Option<(f32, f32, f32)> = None;
+        let mut firme: Option<(f32, f32, f32)> = None;
         if deles.em_pe > 0 {
             let (fxi, fyi) = (self.fx[i], self.fy[i]);
             self.grade.vizinhos(xi, yi, 3, |j| {
@@ -318,13 +323,34 @@ impl Batalha {
                     if d > 1e-3 && perseguido.is_none_or(|(_, _, m)| d < m) {
                         perseguido = Some((dx / d, dy / d, d));
                     }
-                } else if dx * ux + dy * uy > 0.0 {
-                    dist_inimigo = dist_inimigo.min(d);
+                } else {
+                    if d > 1e-3 && firme.is_none_or(|(_, _, m)| d < m) {
+                        firme = Some((dx / d, dy / d, d));
+                    }
+                    if dx * ux + dy * uy > 0.0 {
+                        dist_inimigo = dist_inimigo.min(d);
+                    }
                 }
                 if d > 1e-3 && d < alcance + 0.3 && (dx * fxi + dy * fyi) / d > crate::combate::COS_MIRA && mira.is_none_or(|(_, _, m)| d < m) {
                     mira = Some((dx / d, dy / d, d));
                 }
             });
+        }
+
+        // Envolvimento. As alas passam da linha inimiga e a que sobra começa a cercar (Tucídides 5.71–5.73).
+        // Sem ordem que mande virar (etapa 2), cada um faz o que vê: sem inimigo firme a até 3 m e sem
+        // companheiro logo à frente na fila, vai na direção dos inimigos à vista (15 m) em vez de seguir
+        // reto. Quem passa da ponta da linha inimiga vira para o flanco dela; os de trás seguem a fila.
+        // (Virar para o inimigo do lado foi testado e desfeito: no aperto, quem vira de lado é esmagado
+        // pelo peito e o sufocamento volta a ser metade das mortes.)
+        let (mut ux_f, mut uy_f, dist_frente) = (ux, uy, dist_inimigo);
+        if firme.is_none() && !tem_frente && deles.em_pe > deles.fugindo {
+            let n = deles.em_pe as f32;
+            let (cx, cy) = (deles.sx / n - xi, deles.sy / n - yi);
+            let dc = (cx * cx + cy * cy).sqrt();
+            if dc > 1e-3 && (cx * ux + cy * uy) / dc < COS_DESVIO {
+                (ux_f, uy_f) = (cx / dc, cy / dc);
+            }
         }
 
         // Alguém caído logo à frente.
@@ -391,7 +417,7 @@ impl Batalha {
 
         // Pulso de luta: recua para fora do alcance, descansa e volta.
         let alcance_inimigo = alcance; // mesma lança dos dois lados na etapa 1
-        let em_contato = dist_inimigo < alcance_inimigo + FOLGA_PAUSA;
+        let em_contato = dist_frente < alcance_inimigo + FOLGA_PAUSA;
         let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
         let descansado =
             self.cansaco[i] < CANSACO_VOLTA && p.medo < MEDO_VOLTA * limiar && self.dor[i] < DOR_PAUSA;
@@ -403,8 +429,8 @@ impl Batalha {
         if p.recuo != 0 {
             // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
             if em_contato {
-                p.alvo_vx = -ux * V_RECUO;
-                p.alvo_vy = -uy * V_RECUO;
+                p.alvo_vx = -ux_f * V_RECUO;
+                p.alvo_vy = -uy_f * V_RECUO;
             }
             p.esforco = 0.3;
             p.empurra = false;
@@ -414,15 +440,15 @@ impl Batalha {
         // Persegue o inimigo em fuga mais perto, se nenhum inimigo firme está logo à frente.
         // Senão segue a ordem e freia perto do inimigo. Pisa com cuidado perto de caídos.
         let (dir, mut v) = match perseguido {
-            Some((px, py, _)) if !precisa && dist_inimigo >= DIST_FREIO => {
+            Some((px, py, _)) if !precisa && dist_frente >= DIST_FREIO => {
                 ((px, py), v_ordem + (V_CORRIDA - v_ordem).max(0.0) * (1.0 - f.disciplina))
             }
             _ => {
                 let mut v = v_ordem;
-                if dist_inimigo < DIST_FREIO {
-                    v = v.min(V_CONTATO + (v_ordem - V_CONTATO).max(0.0) * (dist_inimigo / DIST_FREIO));
+                if dist_frente < DIST_FREIO {
+                    v = v.min(V_CONTATO + (v_ordem - V_CONTATO).max(0.0) * (dist_frente / DIST_FREIO));
                 }
-                ((ux, uy), v)
+                ((ux_f, uy_f), v)
             }
         };
         if caido_perto {

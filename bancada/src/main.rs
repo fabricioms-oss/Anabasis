@@ -131,6 +131,13 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--envolve") {
+        for semente in 1..=2 {
+            println!("{}", sim::medir_envolvimento(semente));
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--setor") {
         for semente in 1..=3 {
             println!("{}", sim::medir_setor(semente));
