@@ -141,6 +141,7 @@ pub struct Batalha {
     pub toques: Vec<sinal::Toque>,
     pub mensageiros: Vec<sinal::Mensageiro>,
     pub avisos: Vec<String>,
+    pub avisos_total: usize,
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,
@@ -280,6 +281,12 @@ impl Batalha {
     /// Andam a 1,3 m/s e empurram com esforço 0,6. Cada bloco é dividido em companhias com capitão e
     /// segundo, e cada lado tem um general parado atrás do centro (2 homens a mais que `homens`).
     pub fn nova(homens: usize, semente: u64) -> Self {
+        Self::nova_a(homens, semente, 20.0)
+    }
+
+    /// A mesma cena com `vao` metros entre as linhas.
+    pub fn nova_a(homens: usize, semente: u64, vao: f32) -> Self {
+        let meio_vao = vao * 0.5;
         let por_lado = homens / 2;
         let largura = ((por_lado as f32).sqrt() * 2.0).ceil() as usize; // bloco mais largo que fundo
         let espaco = 0.9;
@@ -292,7 +299,7 @@ impl Batalha {
             let fila = (k / largura) as f32;
             let x = (col - largura as f32 / 2.0) * espaco;
             let s = if lado == 0 { 1.0 } else { -1.0 };
-            let y = -s * (10.0 + fila * espaco);
+            let y = -s * (meio_vao + fila * espaco);
             b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
             *b.fila.last_mut().expect("homem") = (k / largura) as u16;
         }
@@ -300,7 +307,7 @@ impl Batalha {
         b.fazer_amigos(por_lado, homens - por_lado, largura);
         b.formar_companhias(0, por_lado, largura);
         b.formar_companhias(por_lado, homens - por_lado, largura);
-        let fundo = |n: usize| 10.0 + n.div_ceil(largura) as f32 * espaco + comando::GENERAL_ATRAS;
+        let fundo = |n: usize| meio_vao + n.div_ceil(largura) as f32 * espaco + comando::GENERAL_ATRAS;
         b.por_general(0, homens as u64, semente, -fundo(por_lado), (0.0, 1.0));
         b.por_general(1, homens as u64 + 1, semente, fundo(homens - por_lado), (0.0, -1.0));
         b
@@ -1280,12 +1287,83 @@ mod testes {
         let mut o = *b.companhias[0].ultima();
         o.v = 0.0;
         assert_eq!(b.ordenar(0, o), Ok("corneta"));
-        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        let v = b.companhias[0].ordens.len() as u16;
         rodar_s(&mut b, 3.0);
         let cap = b.companhias[0].capitao as usize;
         assert_eq!(b.ordem_versao[cap], v, "o capitão não ouviu a corneta");
         assert!(sabem(&b, 0, v) > 0.9, "só {:.0}% sabem em 3 s", 100.0 * sabem(&b, 0, v));
         assert!(sabem(&b, 1, v) == 0.0, "a ordem vazou para outra companhia");
+    }
+
+    /// Alargar e logo avançar: a corneta leva só o avançar; a forma espera o mensageiro.
+    #[test]
+    fn corneta_nao_entrega_a_forma_do_mensageiro() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 4);
+        parar_todos(&mut b);
+        let mut o = b.companhias[0].mandada;
+        o.filas += 4;
+        assert_eq!(b.ordenar(0, o), Ok("mensageiro"));
+        let mut o = b.companhias[0].mandada;
+        o.v = 0.3;
+        assert_eq!(b.ordenar(0, o), Ok("corneta"));
+        rodar_s(&mut b, 2.0);
+        assert_eq!(b.mensageiros[0].estado, sinal::Viagem::ACaminho);
+        assert_eq!((b.companhias[0].ordem().v, b.companhias[0].ordem().filas), (0.3, 10));
+        rodar_s(&mut b, 18.0);
+        assert_eq!((b.companhias[0].ordem().v, b.companhias[0].ordem().filas), (0.3, 14));
+    }
+
+    /// Girar e logo avançar: gira e avança. Girar e logo parar: não gira.
+    #[test]
+    fn girar_e_depois_andar_ou_parar() {
+        for (v, interrompe) in [(0.3, false), (0.0, true)] {
+            let mut b = Batalha::frente(20, 5, 20, 5, 4);
+            parar_todos(&mut b);
+            let mut o = b.companhias[0].mandada;
+            o.giro = std::f32::consts::FRAC_PI_4;
+            b.ordenar(0, o).expect("general");
+            let mut o = b.companhias[0].mandada;
+            (o.v, o.interrompe) = (v, interrompe);
+            assert_eq!(b.ordenar(0, o), Ok("corneta"));
+            rodar_s(&mut b, 25.0);
+            let comp = &b.companhias[0];
+            assert_eq!(comp.ordem().v, v);
+            assert_eq!(comp.fy < 0.95, !interrompe, "v {v}: frente {:.2}, {:.2}", comp.fx, comp.fy);
+        }
+    }
+
+    /// Com o giro já em andamento, avançar não o apaga e parar o interrompe.
+    #[test]
+    fn corneta_no_meio_do_giro() {
+        for interrompe in [false, true] {
+            let mut b = Batalha::frente(20, 5, 20, 5, 4);
+            parar_todos(&mut b);
+            let mut o = b.companhias[0].mandada;
+            o.giro = std::f32::consts::FRAC_PI_2;
+            b.ordenar_ja(0, o);
+            rodar_s(&mut b, 2.0);
+            let mut o = b.companhias[0].mandada;
+            (o.v, o.interrompe) = (if interrompe { 0.0 } else { 0.2 }, interrompe);
+            b.ordenar(0, o).expect("general");
+            rodar_s(&mut b, 2.0);
+            assert_eq!(b.companhias[0].giro_resta == 0.0, interrompe);
+        }
+    }
+
+    /// Todo aviso é entregue uma vez, mesmo depois de encher a memória de avisos.
+    #[test]
+    fn avisos_nao_se_perdem() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 4);
+        let (mut vistos, mut lidos) = (0, 0);
+        for k in 0..100 {
+            let mut o = b.companhias[0].mandada;
+            o.v = if k % 2 == 0 { 0.0 } else { 0.3 };
+            b.ordenar(0, o).expect("general");
+            assert_eq!(b.avisos_desde(vistos).len(), 1, "aviso {k}");
+            lidos += b.avisos_desde(vistos).len();
+            vistos = b.avisos_total;
+        }
+        assert_eq!((lidos, b.avisos.len()), (100, sinal::AVISOS_GUARDADOS));
     }
 
     #[test]
@@ -1295,7 +1373,7 @@ mod testes {
         let mut o = *b.companhias[0].ultima();
         o.giro = std::f32::consts::FRAC_PI_4;
         assert_eq!(b.ordenar(0, o), Ok("mensageiro"));
-        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        let v = b.companhias[0].ordens.len() as u16;
         rodar_s(&mut b, 3.0);
         assert!(sabem(&b, 0, v) == 0.0, "a ordem chegou antes do mensageiro");
         rodar_s(&mut b, 17.0);
@@ -1333,7 +1411,7 @@ mod testes {
             o.v = 0.8;
             b.ordenar(c, o).expect("general");
         }
-        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        let v = b.companhias[0].ordens.len() as u16;
         rodar_s(&mut b, 4.0);
         assert!(sabem(&b, 0, v) < 0.3, "{:.0}% com medo aceitaram avançar", 100.0 * sabem(&b, 0, v));
         assert!(sabem(&b, 1, v) > 0.8, "só {:.0}% calmos aceitaram", 100.0 * sabem(&b, 1, v));
@@ -1801,7 +1879,7 @@ pub fn medir_chegada(semente: u64) -> Vec<String> {
             let k = b.companhias[c].capitao as usize;
             let (dx, dy) = (b.x[k] - b.x[g], b.y[k] - b.y[g]);
             let membros: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] as usize == c).collect();
-            alvos.push((c, (b.companhias[c].ordens.len() - 1) as u16, (dx * dx + dy * dy).sqrt(), membros, f32::NAN));
+            alvos.push((c, b.companhias[c].ordens.len() as u16, (dx * dx + dy * dy).sqrt(), membros, f32::NAN));
         }
         for p in 0..60 * HZ as usize {
             b.passo();

@@ -22,6 +22,8 @@ const VERSAO: &str = match option_env!("ANABASIS_VERSAO") {
 };
 const HOMENS: usize = 20000;
 const SEMENTE: u64 = 1415;
+/// Distância entre as linhas no começo da partida, m: cerca de 40 s até o choque, para dar ordens.
+const VAO: f32 = 100.0;
 
 /// Dados de um homem para a placa de vídeo (32 bytes).
 #[repr(C)]
@@ -274,7 +276,7 @@ impl App {
             gpu: None,
             proxy,
             espera: Rc::new(RefCell::new(None)),
-            batalha: sim::Batalha::nova(HOMENS, SEMENTE),
+            batalha: sim::Batalha::nova_a(HOMENS, SEMENTE, VAO),
             acumulado: 0.0,
             ultimo: Instant::now(),
             tempo_sim: 0.0,
@@ -306,8 +308,7 @@ impl App {
             self.retorno = "escolha uma companhia azul com um clique".into();
             return;
         };
-        let mut o = *self.batalha.companhias[c].ultima();
-        o.giro = 0.0;
+        let mut o = self.batalha.companhias[c].mandada;
         let nome = mudar(&mut o);
         self.retorno = match self.batalha.ordenar(c, o) {
             Ok(meio) => format!("companhia {}: {nome} (por {meio})", c + 1),
@@ -329,7 +330,7 @@ impl App {
     }
 
     fn recomecar(&mut self) {
-        self.batalha = sim::Batalha::nova(HOMENS, SEMENTE);
+        self.batalha = sim::Batalha::nova_a(HOMENS, SEMENTE, VAO);
         self.selecionada = None;
         self.avisos_vistos = 0;
         self.tempo_sim = 0.0;
@@ -427,18 +428,18 @@ impl App {
                         Some(_) => "segundo",
                         None => "sem comando",
                     };
-                    format!("companhia {}: {chefe}, {} firmes, {sabem} sabem a última ordem", c + 1, homens.len())
+                    format!("companhia {}: {chefe}, {} firmes, {sabem} sabem a última ordem que chegou{}", c + 1, homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
                 }
                 None => "nenhuma companhia escolhida".into(),
             };
             let aviso = b.avisos.last().cloned().unwrap_or_default();
             #[cfg(not(target_arch = "wasm32"))]
             {
-                for a in &b.avisos[self.avisos_vistos.min(b.avisos.len())..] {
+                for a in b.avisos_desde(self.avisos_vistos) {
                     println!("{a}");
                 }
             }
-            self.avisos_vistos = b.avisos.len();
+            self.avisos_vistos = b.avisos_total;
             let titulo = format!(
                 "Anabasis · {:.0} s · {}× · {escolha} · {} · {aviso}",
                 self.tempo_sim, self.velocidade, self.retorno
@@ -464,7 +465,7 @@ impl App {
                     _ => "sangue perdido",
                 },
                 self.retorno,
-                b.avisos.join(" · "),
+                b.avisos[b.avisos.len().saturating_sub(6)..].join(" · "),
             );
             mostrar(self.janela.as_deref(), &texto, &titulo);
         }
@@ -559,8 +560,8 @@ impl ApplicationHandler<()> for App {
                     g.redimensionar(t.width, t.height);
                 }
                 if !self.ajustada && t.width > 0 {
-                    // Primeira vez: cabe a largura dos blocos (cerca de 180 m) com folga.
-                    self.escala = t.width as f32 / 200.0;
+                    // Primeira vez: cabe o campo todo, 200 m de largura e 270 m de general a general.
+                    self.escala = (t.width as f32 / 200.0).min(t.height as f32 / 270.0);
                     self.ajustada = true;
                 }
             }
@@ -611,11 +612,11 @@ impl ApplicationHandler<()> for App {
                             "avançar"
                         }),
                         "2" => self.mandar(|o| {
-                            (o.v, o.empurra) = (0.0, false);
+                            (o.v, o.empurra, o.interrompe) = (0.0, false, true);
                             "parar"
                         }),
                         "3" => self.mandar(|o| {
-                            (o.v, o.empurra) = (-0.5, false);
+                            (o.v, o.empurra, o.interrompe) = (-0.5, false, true);
                             "recuar"
                         }),
                         "4" => self.mandar(|o| {

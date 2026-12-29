@@ -58,6 +58,8 @@ pub struct Ordem {
     pub espaco: f32,
     pub giro: f32,
     pub persegue: bool,
+    /// Larga o giro que ainda estiver em andamento ou a caminho (parar, recuar).
+    pub interrompe: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +69,14 @@ pub struct Companhia {
     pub segundo: u32,
     /// Todas as ordens recebidas; a primeira é a de formação, a última é a mais nova.
     pub ordens: Vec<Ordem>,
+    /// O que o general já mandou, tenha chegado ou não: a próxima ordem dele parte daqui.
+    pub mandada: Ordem,
+    /// Quantas ordens o general já mandou, e o número da última que mexeu no movimento, na forma e
+    /// da última que interrompeu o giro, entre as que chegaram. Ordem velha não desfaz a nova.
+    pub mandadas: u32,
+    pub num_movimento: u32,
+    pub num_forma: u32,
+    pub num_interrompe: u32,
     /// A ordem que o comandante conhece; é ela que move o referencial.
     pub versao: u16,
     /// Referencial: meio da primeira fileira e frente.
@@ -133,6 +143,7 @@ impl Batalha {
         let v = self.nova_ordem(c, ordem);
         let comp = &mut self.companhias[c];
         comp.versao = v;
+        comp.mandada = Ordem { giro: 0.0, interrompe: false, ..ordem };
         comp.giro_resta = ordem.giro;
         for i in 0..self.homens() {
             if self.companhia[i] as usize == c {
@@ -164,14 +175,17 @@ impl Batalha {
             s.1 += (self.y[i] - (ly - comp.oy)) as f64;
             s.2 += 1;
         }
-        // O referencial segue a ordem que o comandante conhece; uma nova começa o giro dela.
+        // O referencial segue a ordem que o comandante conhece; cada ordem nova soma o giro dela ao
+        // que falta (andar não apaga o giro); parar e recuar o interrompem.
         for c in 0..nc {
             if let Some(k) = self.comandante(c) {
                 let v = self.ordem_versao[k];
                 let comp = &mut self.companhias[c];
-                if v > comp.versao {
-                    comp.versao = v;
-                    comp.giro_resta = comp.ordens[v as usize].giro;
+                while comp.versao < v {
+                    comp.versao += 1;
+                    let o = comp.ordem();
+                    let (giro, interrompe) = (o.giro, o.interrompe);
+                    comp.giro_resta = giro + if interrompe { 0.0 } else { comp.giro_resta };
                 }
             }
         }
@@ -281,19 +295,26 @@ impl Batalha {
                 self.posto[seg] = OFICIAL;
             }
             let v = self.ordem_vx[i] * fx + self.ordem_vy[i] * fy;
+            let ordem = Ordem {
+                v,
+                esforco: self.ordem_esforco[i],
+                empurra: self.ordem_empurra[i],
+                filas: filas as u16,
+                espaco: ESPACO_DENSO,
+                giro: 0.0,
+                persegue: true,
+                interrompe: false,
+            };
             self.companhias.push(Companhia {
                 lado,
                 capitao: i as u32,
                 segundo: if tem_segundo { seg as u32 } else { NENHUM },
-                ordens: vec![Ordem {
-                    v,
-                    esforco: self.ordem_esforco[i],
-                    empurra: self.ordem_empurra[i],
-                    filas: filas as u16,
-                    espaco: ESPACO_DENSO,
-                    giro: 0.0,
-                    persegue: true,
-                }],
+                ordens: vec![ordem],
+                mandada: ordem,
+                mandadas: 0,
+                num_movimento: 0,
+                num_forma: 0,
+                num_interrompe: 0,
                 versao: 0,
                 ox: sx / na.max(1.0),
                 oy: sy / na.max(1.0),
