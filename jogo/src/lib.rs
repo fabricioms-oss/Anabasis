@@ -300,21 +300,6 @@ impl App {
         }
     }
 
-    /// Companhia azul cujo referencial está mais perto do ponto (até 20 m).
-    fn companhia_em(&self, p: [f32; 2]) -> Option<usize> {
-        let b = &self.batalha;
-        (0..b.companhias.len())
-            .filter(|&c| b.companhias[c].lado == 0)
-            .map(|c| {
-                let comp = &b.companhias[c];
-                let (dx, dy) = (comp.ox - p[0], comp.oy - p[1]);
-                (c, dx * dx + dy * dy)
-            })
-            .filter(|&(_, d2)| d2 < 400.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(c, _)| c)
-    }
-
     /// Manda uma ordem à companhia escolhida, a partir da última que ela recebeu.
     fn mandar(&mut self, mudar: impl FnOnce(&mut sim::comando::Ordem) -> &'static str) {
         let Some(c) = self.selecionada else {
@@ -595,7 +580,7 @@ impl ApplicationHandler<()> for App {
                     let (dx, dy) = (self.cursor.0 - self.apertou_em.0, self.cursor.1 - self.apertou_em.1);
                     if dx * dx + dy * dy < 25.0 {
                         let p = self.no_campo(self.cursor.0, self.cursor.1);
-                        self.selecionada = self.companhia_em(p);
+                        self.selecionada = companhia_em(&self.batalha, p);
                         self.retorno = match self.selecionada {
                             Some(c) => format!("companhia {} escolhida", c + 1),
                             None => "nenhuma companhia azul aqui".into(),
@@ -706,8 +691,31 @@ pub fn inicio() {
     rodar();
 }
 
+/// Companhia do homem azul firme mais perto do ponto (até 20 m). O general não tem companhia.
+fn companhia_em(b: &sim::Batalha, p: [f32; 2]) -> Option<usize> {
+    (0..b.homens())
+        .filter(|&i| b.lado[i] == 0 && b.companhia[i] != u16::MAX && b.apto(i))
+        .map(|i| {
+            let (dx, dy) = (b.x[i] - p[0], b.y[i] - p[1]);
+            (i, dx * dx + dy * dy)
+        })
+        .filter(|&(_, d2)| d2 < 400.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| b.companhia[i] as usize)
+}
+
 #[cfg(test)]
 mod testes {
+    /// Clicar em qualquer homem azul, da primeira à última fileira, escolhe a companhia dele.
+    #[test]
+    fn clique_escolhe_a_companhia_do_homem() {
+        let b = sim::Batalha::nova(super::HOMENS, super::SEMENTE);
+        for i in (0..b.homens()).step_by(37).filter(|&i| b.lado[i] == 0 && b.companhia[i] != u16::MAX) {
+            assert_eq!(super::companhia_em(&b, [b.x[i], b.y[i]]), Some(b.companhia[i] as usize), "homem {i}");
+        }
+        assert_eq!(super::companhia_em(&b, [5000.0, 5000.0]), None);
+    }
+
     #[test]
     fn shader_valido() {
         let modulo = naga::front::wgsl::parse_str(include_str!("desenho.wgsl")).expect("WGSL");
