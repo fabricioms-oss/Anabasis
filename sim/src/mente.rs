@@ -259,9 +259,18 @@ impl Batalha {
         let f = &self.fichas[i].tracos;
         let lado = self.lado[i] as usize & 1;
         let (xi, yi) = (self.x[i], self.y[i]);
-        let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
-        let v_ordem = (ox * ox + oy * oy).sqrt();
-        let (ux, uy) = if v_ordem > 1e-6 { (ox / v_ordem, oy / v_ordem) } else { (self.fx[i], self.fy[i]) };
+        // A ordem: a da companhia (frente, velocidade com sinal, correção para o lugar) ou, fora de
+        // companhia, a do cenário (velocidade desejada).
+        let da_companhia = self.ordem_da_companhia(i);
+        let (ux, uy, v_ordem, esforco_ordem, empurra_ordem, persegue, correcao) = match &da_companhia {
+            Some(o) => (o.frente.0, o.frente.1, o.v, o.esforco, o.empurra, o.persegue, o.correcao),
+            None => {
+                let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
+                let v = (ox * ox + oy * oy).sqrt();
+                let (ux, uy) = if v > 1e-6 { (ox / v, oy / v) } else { (self.fx[i], self.fy[i]) };
+                (ux, uy, v, self.ordem_esforco[i], self.ordem_empurra[i], true, (0.0, 0.0))
+            }
+        };
 
         // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
@@ -439,10 +448,14 @@ impl Batalha {
 
         // Persegue o inimigo em fuga mais perto, se nenhum inimigo firme está logo à frente.
         // Senão segue a ordem e freia perto do inimigo. Pisa com cuidado perto de caídos.
+        // Recuando por ordem (v < 0), anda de costas, de frente para o inimigo.
+        let persegue_agora = persegue && perseguido.is_some() && !precisa && dist_frente >= DIST_FREIO;
         let (dir, mut v) = match perseguido {
-            Some((px, py, _)) if !precisa && dist_frente >= DIST_FREIO => {
-                ((px, py), v_ordem + (V_CORRIDA - v_ordem).max(0.0) * (1.0 - f.disciplina))
+            Some((px, py, _)) if persegue_agora => {
+                let v0 = v_ordem.max(0.0);
+                ((px, py), v0 + (V_CORRIDA - v0).max(0.0) * (1.0 - f.disciplina))
             }
+            _ if v_ordem < 0.0 => ((ux, uy), v_ordem),
             _ => {
                 let mut v = v_ordem;
                 if dist_frente < DIST_FREIO {
@@ -451,14 +464,22 @@ impl Batalha {
                 ((ux_f, uy_f), v)
             }
         };
-        if caido_perto {
+        if caido_perto && v > 0.0 {
             v = v.min(V_CUIDADO);
+        }
+        if caido_atras && v < 0.0 {
+            v = v.max(-V_CUIDADO);
         }
         p.alvo_vx = dir.0 * v;
         p.alvo_vy = dir.1 * v;
-        p.esforco = (self.ordem_esforco[i] * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
+        // Correção para o lugar na companhia, longe do inimigo e sem perseguir.
+        if !persegue_agora && dist_frente >= DIST_FREIO {
+            p.alvo_vx += correcao.0;
+            p.alvo_vy += correcao.1;
+        }
+        p.esforco = (esforco_ordem * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
             .clamp(0.0, 1.0);
-        p.empurra = self.ordem_empurra[i];
+        p.empurra = empurra_ordem;
         if let Some((mx, my, _)) = mira {
             p.quer_golpe = true;
             p.mira_x = mx;

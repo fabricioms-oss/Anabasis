@@ -131,6 +131,11 @@ pub struct Batalha {
     pub general: [u32; 2],
     /// Posto de cada homem (`comando::SOLDADO`, `OFICIAL` ou `GENERAL`).
     pub posto: Vec<u8>,
+    /// Lugar de cada homem na companhia (fileira × filas + fila, da esquerda) e a versão da ordem da
+    /// companhia que ele conhece.
+    pub lugar: Vec<u16>,
+    pub ordem_versao: Vec<u16>,
+    soma_companhia: Vec<(f64, f64, u32)>,
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,
@@ -236,6 +241,8 @@ impl Batalha {
         self.fila.push(0);
         self.companhia.push(u16::MAX);
         self.posto.push(comando::SOLDADO);
+        self.lugar.push(0);
+        self.ordem_versao.push(0);
         self.acao.push(combate::GUARDA);
         self.quer_golpe.push(false);
         for v in [
@@ -482,6 +489,7 @@ impl Batalha {
         lista.extend((0..self.homens() as u32).filter(|&i| self.postura[i as usize] == EM_PE));
         self.grade.montar(&self.x, &self.y, &lista, CELULA, self.periodo_y);
         self.lista_em_pe = lista;
+        self.atualizar_companhias();
         if self.mente {
             self.montar_caidos();
             self.pensar_todos();
@@ -587,6 +595,17 @@ impl Batalha {
             self.semente ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (tempo << 20),
         );
         s.unif()
+    }
+
+    /// Quem é de uma companhia, não foge e quer andar devagar ou para trás fica de frente para onde a
+    /// companhia olha (parado, ajustando o lugar ou recuando de frente).
+    fn frente_parado(&self, i: usize, ux: f32, uy: f32, vd: f32) -> Option<(f32, f32)> {
+        let c = self.companhia[i];
+        if c == u16::MAX || self.fuga[i] != 0 {
+            return None;
+        }
+        let comp = &self.companhias[c as usize];
+        (vd < 0.3 || ux * comp.fx + uy * comp.fy < 0.0).then_some((comp.fx, comp.fy))
     }
 
     fn calcular(&self, i: usize, sub: u32) -> Novo {
@@ -819,6 +838,8 @@ impl Batalha {
             (-ux, -uy, true) // recua de costas: a frente fica contra quem ele deixa
         } else if self.recuo[i] != 0 && vo > 1e-6 {
             (ox / vo, oy / vo, true)
+        } else if let Some((cfx, cfy)) = self.frente_parado(i, ux, uy, vd) {
+            (cfx, cfy, true)
         } else {
             (ux, uy, vd > 1e-6)
         };
@@ -1140,14 +1161,101 @@ mod testes {
     fn segundo_assume_e_sem_comando_segue_a_ordem() {
         let mut b = Batalha::frente(20, 5, 20, 5, 3);
         let c = &b.companhias[0];
-        let (k, s, ordem) = (c.capitao as usize, c.segundo as usize, c.ordem);
+        let (k, s, ordem) = (c.capitao as usize, c.segundo as usize, *c.ordem());
         assert_eq!(b.comandante(0), Some(k));
         b.condicao[k] = MORTO;
         assert_eq!(b.comandante(0), Some(s));
         b.fuga[s] = 1;
         assert_eq!(b.comandante(0), None);
-        assert_eq!(b.companhias[0].ordem, ordem);
+        assert_eq!(*b.companhias[0].ordem(), ordem);
         assert_eq!(b.sem_comando(), 1);
+    }
+
+    fn parar_todos(b: &mut Batalha) {
+        for c in 0..b.companhias.len() {
+            let mut o = *b.companhias[c].ordem();
+            (o.v, o.empurra) = (0.0, false);
+            b.ordenar_ja(c, o);
+        }
+    }
+
+    fn rodar_s(b: &mut Batalha, s: f32) {
+        for _ in 0..(s * HZ as f32) as usize {
+            b.passo();
+        }
+    }
+
+    fn da_companhia(b: &Batalha, c: usize) -> Vec<usize> {
+        (0..b.homens()).filter(|&i| b.companhia[i] as usize == c).collect()
+    }
+
+    #[test]
+    fn ordem_parar_segura_o_lugar() {
+        let mut b = Batalha::frente(10, 5, 10, 5, 2);
+        parar_todos(&mut b);
+        let antes: Vec<(f32, f32)> = (0..b.homens()).map(|i| (b.x[i], b.y[i])).collect();
+        rodar_s(&mut b, 10.0);
+        let max = (0..b.homens()).map(|i| ((b.x[i] - antes[i].0).powi(2) + (b.y[i] - antes[i].1).powi(2)).sqrt()).fold(0.0f32, f32::max);
+        assert!(max < 0.5, "andou {max:.2} m parado");
+    }
+
+    #[test]
+    fn ordem_recuar_anda_de_costas() {
+        let mut b = Batalha::frente(10, 5, 10, 5, 2);
+        parar_todos(&mut b);
+        let mut o = *b.companhias[0].ordem();
+        o.v = -0.5;
+        b.ordenar_ja(0, o);
+        let homens = da_companhia(&b, 0);
+        let y0: f32 = homens.iter().map(|&i| b.y[i]).sum::<f32>() / homens.len() as f32;
+        rodar_s(&mut b, 10.0);
+        let y1: f32 = homens.iter().map(|&i| b.y[i]).sum::<f32>() / homens.len() as f32;
+        let frente: f32 = homens.iter().map(|&i| b.fy[i]).sum::<f32>() / homens.len() as f32;
+        assert!(y0 - y1 > 3.5, "recuou só {:.2} m", y0 - y1);
+        assert!(frente > 0.9, "virou as costas (frente média {frente:.2})");
+    }
+
+    #[test]
+    fn ordem_girar_a_ala() {
+        let mut b = Batalha::frente(10, 5, 10, 5, 2);
+        parar_todos(&mut b);
+        let mut o = *b.companhias[0].ordem();
+        o.giro = std::f32::consts::FRAC_PI_2;
+        b.ordenar_ja(0, o);
+        rodar_s(&mut b, 25.0);
+        let comp = &b.companhias[0];
+        assert!(comp.fx < -0.99, "a companhia não girou para a esquerda: frente ({:.2}, {:.2})", comp.fx, comp.fy);
+        let homens = da_companhia(&b, 0);
+        let o = *comp.ordem();
+        let frente = homens.iter().map(|&i| b.fx[i] * comp.fx + b.fy[i] * comp.fy).sum::<f32>() / homens.len() as f32;
+        let erro = homens
+            .iter()
+            .map(|&i| {
+                let (lx, ly) = comp.lugar(b.lugar[i], &o);
+                ((lx - b.x[i]).powi(2) + (ly - b.y[i]).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            / homens.len() as f32;
+        assert!(frente > 0.9, "os homens não viraram junto ({frente:.2})");
+        assert!(erro < 0.6, "longe do lugar: {erro:.2} m em média");
+    }
+
+    #[test]
+    fn ordem_alargar_a_frente() {
+        let mut b = Batalha::frente(10, 6, 10, 6, 2);
+        parar_todos(&mut b);
+        let mut o = *b.companhias[0].ordem();
+        o.filas = 20;
+        b.ordenar_ja(0, o);
+        let homens = da_companhia(&b, 0);
+        let largura = |b: &Batalha| {
+            let (mn, mx) = homens.iter().fold((f32::MAX, f32::MIN), |(a, z), &i| (a.min(b.x[i]), z.max(b.x[i])));
+            mx - mn
+        };
+        let antes = largura(&b);
+        rodar_s(&mut b, 25.0);
+        let depois = largura(&b);
+        assert!(depois > 1.7 * antes, "frente de {antes:.1} m foi só para {depois:.1} m");
     }
 
     #[test]
