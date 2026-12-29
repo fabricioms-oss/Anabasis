@@ -684,7 +684,7 @@ impl ApplicationHandler<()> for App {
 pub fn rodar() {
     #[cfg(target_arch = "wasm32")]
     std::panic::set_hook(Box::new(|info| {
-        mostrar(None, &format!("Erro: {info}"));
+        mostrar(None, &format!("Erro: {info}"), "Anabasis: erro");
     }));
     let el = EventLoop::<()>::with_user_event().build().expect("laço de eventos");
     let app = App::nova(el.create_proxy());
