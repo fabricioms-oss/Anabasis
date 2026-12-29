@@ -253,6 +253,8 @@ struct App {
     ms_quadro: f32,
     /// Quadros por segundo (média móvel).
     qps: f32,
+    quadros: Vec<f32>,
+    quadro_i: usize,
     hud_em: Instant,
     inst: Vec<Inst>,
 }
@@ -278,6 +280,8 @@ impl App {
             ms_passo: 0.0,
             ms_quadro: 0.0,
             qps: 0.0,
+            quadros: Vec::with_capacity(300),
+            quadro_i: 0,
             hud_em: Instant::now(),
             inst: Vec::with_capacity(HOMENS),
         }
@@ -311,6 +315,13 @@ impl App {
         self.tempo_real += dt;
         if dt > 0.0 {
             self.qps = if self.qps == 0.0 { 1.0 / dt } else { self.qps * 0.95 + 0.05 / dt };
+            // Últimos 300 quadros: o p95 do tempo de quadro dá o pior caso comum.
+            if self.quadros.len() < 300 {
+                self.quadros.push(dt);
+            } else {
+                self.quadros[self.quadro_i] = dt;
+                self.quadro_i = (self.quadro_i + 1) % 300;
+            }
         }
         // Passo fixo: no máximo 2 passos por quadro; se a máquina não der conta, o tempo do jogo
         // anda mais devagar que o real, mas nunca para.
@@ -361,10 +372,13 @@ impl App {
             let feridos = self.batalha.feridos();
             let recuando = self.batalha.recuando();
             let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
+            let mut q = self.quadros.clone();
+            q.sort_by(f32::total_cmp);
+            let p95 = q.get(q.len() * 95 / 100).copied().unwrap_or(0.0) * 1000.0;
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo}\n\
-                 {:.0} qps · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
+                 {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
                 self.tempo_sim,
                 self.tempo_real,

@@ -32,6 +32,10 @@ fn main() {
         for h in [5000, 10000, 30000] {
             println!("{}", escala(h, maquina));
         }
+        println!("luta longa: 20 mil por 240 s (cerca de 1 a 2 min por linha)");
+        for n in [4, maquina] {
+            println!("{}", luta(n));
+        }
         println!("Pressione Enter para sair.");
         let _ = std::io::stdin().lock().lines().next();
         return;
@@ -131,6 +135,11 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--luta") {
+        println!("{}", luta(maquina));
+        return;
+    }
+
     if args.iter().any(|a| a == "--envolve") {
         for semente in 1..=2 {
             println!("{}", sim::medir_envolvimento(semente));
@@ -194,6 +203,19 @@ fn main() {
     let nucleos = v("--nucleos", maquina as u64) as usize;
     let semente = v("--semente", 1415);
     println!("{}", linha(homens, passos, nucleos, semente));
+}
+
+/// A cena padrão de 20 mil por 240 s: ms por passo (mediana / p95) em cada minuto, com a luta e os caídos.
+fn luta(nucleos: usize) -> String {
+    let (ms, digital, (caidos, desmaiados, mortos)) = sim::medir(20000, 240 * sim::HZ as u64, nucleos, 1415);
+    let mut linha = format!("luta homens=20000 nucleos={nucleos}");
+    for (k, minuto) in ms.chunks(60 * sim::HZ as usize).enumerate() {
+        let mut v = minuto.to_vec();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let p = |q: usize| v[(v.len() * q / 100).min(v.len() - 1)];
+        linha += &format!(" min{}={:.2}/{:.2}", k + 1, p(50), p(95));
+    }
+    linha + &format!(" caidos={caidos} desmaiados={desmaiados} mortos={mortos} digital={digital:016x}")
 }
 
 fn escala(homens: usize, nucleos: usize) -> String {
