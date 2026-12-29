@@ -173,6 +173,7 @@ pub struct Batalha {
     grade: Grade,
     grade_caidos: Grade,
     lista_caidos: Vec<u32>,
+    lista_em_pe: Vec<u32>,
     campo: Campo,
     pensamentos: Vec<Pensamento>,
     acoes: Vec<Acao>,
@@ -452,7 +453,13 @@ impl Batalha {
     pub fn passo(&mut self) {
         #[cfg(feature = "paralelo")]
         let t0 = std::time::Instant::now();
-        self.grade.montar(&self.x, &self.y, &[], CELULA, self.periodo_y);
+        // A grade guarda só quem está em pé: todos os usos dela descartam os caídos, que têm grade
+        // própria. Quem se levanta no meio do passo entra na grade no passo seguinte.
+        let mut lista = std::mem::take(&mut self.lista_em_pe);
+        lista.clear();
+        lista.extend((0..self.homens() as u32).filter(|&i| self.postura[i as usize] == EM_PE));
+        self.grade.montar(&self.x, &self.y, &lista, CELULA, self.periodo_y);
+        self.lista_em_pe = lista;
         if self.mente {
             self.montar_caidos();
             self.pensar_todos();
@@ -562,13 +569,32 @@ impl Batalha {
 
     fn calcular(&self, i: usize, sub: u32) -> Novo {
         if self.postura[i] == CAIDO {
-            self.calcular_caido(i)
+            self.calcular_caido(i, sub)
         } else {
             self.calcular_em_pe(i, sub)
         }
     }
 
-    fn calcular_caido(&self, i: usize) -> Novo {
+    fn calcular_caido(&self, i: usize, sub: u32) -> Novo {
+        // O corpo caído não se move: carga, respiração e levantar são calculados uma vez por passo, no
+        // primeiro subpasso, com o tempo do passo inteiro; nos outros subpassos o estado fica como está.
+        if sub > 0 {
+            return Novo {
+                x: self.x[i],
+                y: self.y[i],
+                fx: self.fx[i],
+                fy: self.fy[i],
+                pressao: self.pressao[i],
+                carga_peito: self.carga_peito[i],
+                falta_ar: self.falta_ar[i],
+                tempo_livre: self.tempo_livre[i],
+                postura: CAIDO,
+                condicao: self.condicao[i],
+                motivo: self.motivo[i],
+                ..Default::default()
+            };
+        }
+        let dt = SUBPASSOS as f32 * H;
         // Quem está em pé por cima pisa: cada um apoia cerca de metade do peso. Estimativa.
         let mut carga = 0.0f32;
         self.grade.vizinhos(self.x[i], self.y[i], 2, |j| {
@@ -591,11 +617,11 @@ impl Batalha {
         });
         let (mut condicao, mut motivo, mut falta_ar) = (self.condicao[i], self.motivo[i], self.falta_ar[i]);
         if self.fisiologia {
-            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga);
+            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga, dt);
         }
         let perna_boa = self.ferida[i][combate::PERNA_ESQ].max(self.ferida[i][combate::PERNA_DIR]) < combate::MEMBRO_INUTIL;
         let mut tempo_livre =
-            if carga == 0.0 && condicao == CONSCIENTE && perna_boa { self.tempo_livre[i] + H } else { 0.0 };
+            if carga == 0.0 && condicao == CONSCIENTE && perna_boa { self.tempo_livre[i] + dt } else { 0.0 };
         let mut postura = CAIDO;
         let (mut fx, mut fy) = (self.fx[i], self.fy[i]);
         if tempo_livre >= LEVANTAR_S {
@@ -792,7 +818,7 @@ impl Batalha {
         let mut deseq = self.deseq[i];
         let mut cai: Option<(f32, f32)> = None;
         if self.fisiologia {
-            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga_peito);
+            (condicao, motivo, falta_ar) = respirar(condicao, motivo, falta_ar, carga_peito, H);
 
             // Equilíbrio: o empurrão que sobra depois do que as pernas seguram.
             let fext = (ext_x * ext_x + ext_y * ext_y).sqrt();
@@ -951,12 +977,12 @@ impl Batalha {
 }
 
 /// Atualiza a falta de ar pela carga no peito e muda a condição (desmaio, volta, morte).
-fn respirar(condicao: u8, motivo: u8, falta_ar: f32, carga: f32) -> (u8, u8, f32) {
+fn respirar(condicao: u8, motivo: u8, falta_ar: f32, carga: f32, dt: f32) -> (u8, u8, f32) {
     if condicao == MORTO {
         return (condicao, motivo, falta_ar);
     }
     let taxa = taxa_sufocamento(carga);
-    let f = if taxa > 0.0 { falta_ar + taxa * H } else { (falta_ar - RECUPERA * H).max(0.0) };
+    let f = if taxa > 0.0 { falta_ar + taxa * dt } else { (falta_ar - RECUPERA * dt).max(0.0) };
     if f >= 1.0 {
         (MORTO, MOTIVO_SUFOCADO, f)
     } else if f >= DESMAIO || (condicao == DESMAIADO && f >= ACORDA) {
