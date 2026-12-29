@@ -353,17 +353,15 @@ impl Batalha {
             }
         }
 
-        // Alguém caído logo à frente.
-        let mut caido_perto = false;
+        // Alguém caído logo à frente, ou logo atrás (para quem recua de costas).
+        let (mut caido_perto, mut caido_atras) = (false, false);
         self.grade_caidos.vizinhos(xi, yi, 1, |k| {
-            if caido_perto {
-                return;
-            }
             let (dx, dy) = self.rel(k, i);
             let adiante = dx * ux + dy * uy;
             let alc = DIST_CUIDADO + self.altura[k] * 0.5;
-            if adiante > -CAIDO_RAIO && dx * dx + dy * dy < alc * alc {
-                caido_perto = true;
+            if dx * dx + dy * dy < alc * alc {
+                caido_perto |= adiante > -CAIDO_RAIO;
+                caido_atras |= adiante < CAIDO_RAIO;
             }
         });
 
@@ -429,8 +427,10 @@ impl Batalha {
         if p.recuo != 0 {
             // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
             if em_contato {
-                p.alvo_vx = -ux_f * V_RECUO;
-                p.alvo_vy = -uy_f * V_RECUO;
+                // De costas, pisa com cuidado se há caído atrás.
+                let v = if caido_atras { V_CUIDADO } else { V_RECUO };
+                p.alvo_vx = -ux_f * v;
+                p.alvo_vy = -uy_f * v;
             }
             p.esforco = 0.3;
             p.empurra = false;
