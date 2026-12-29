@@ -1401,7 +1401,6 @@ impl Batalha {
 }
 
 /// Escala: ms por passo, ms médio por parte (mente, corpo, combate) e memória estimada, com `nucleos`.
-#[cfg(feature = "paralelo")]
 /// Debandada local: 100 × 30 contra 100 × 30, com um trecho de 20 filas do azul no meio da linha muito
 /// pouco disciplinado e pouco corajoso. Fração dos azuis que já fugiram, por distância (na largada) até
 /// o trecho fraco, aos 30, 60, 90 e 120 s.
@@ -1443,6 +1442,7 @@ pub fn medir_setor(semente: u64) -> String {
     linha
 }
 
+#[cfg(feature = "paralelo")]
 pub fn medir_escala(homens: usize, passos: u64, nucleos: usize) -> (Vec<f64>, [f64; 3], usize) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
     pool.install(|| {
