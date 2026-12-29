@@ -11,6 +11,7 @@
 //! cenário; a mente entra na 1c.
 
 pub mod combate;
+pub mod comando;
 pub mod corpo;
 mod grade;
 pub mod mente;
@@ -123,6 +124,13 @@ pub struct Batalha {
     amigos: Vec<[u32; 4]>,
     /// Fileira na formação inicial (0 = frente).
     pub fila: Vec<u16>,
+    /// Companhia de cada homem (`u16::MAX` para o general), as companhias e o general de cada lado
+    /// (`comando::NENHUM` se não há).
+    pub companhia: Vec<u16>,
+    pub companhias: Vec<comando::Companhia>,
+    pub general: [u32; 2],
+    /// Posto de cada homem (`comando::SOLDADO`, `OFICIAL` ou `GENERAL`).
+    pub posto: Vec<u8>,
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,
@@ -182,7 +190,7 @@ pub struct Batalha {
 
 impl Batalha {
     fn vazia(semente: u64) -> Self {
-        Batalha { semente, fisiologia: true, mente: true, combate: true, ..Default::default() }
+        Batalha { semente, fisiologia: true, mente: true, combate: true, general: [comando::NENHUM; 2], ..Default::default() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -226,6 +234,8 @@ impl Batalha {
         self.recuo.push(0);
         self.amigos.push([u32::MAX; 4]);
         self.fila.push(0);
+        self.companhia.push(u16::MAX);
+        self.posto.push(comando::SOLDADO);
         self.acao.push(combate::GUARDA);
         self.quer_golpe.push(false);
         for v in [
@@ -255,7 +265,8 @@ impl Batalha {
     }
 
     /// Dois blocos iguais frente a frente, 20 m entre as linhas (se encontram em cerca de 8 s).
-    /// Andam a 1,3 m/s e empurram com esforço 0,6.
+    /// Andam a 1,3 m/s e empurram com esforço 0,6. Cada bloco é dividido em companhias com capitão e
+    /// segundo, e cada lado tem um general parado atrás do centro (2 homens a mais que `homens`).
     pub fn nova(homens: usize, semente: u64) -> Self {
         let por_lado = homens / 2;
         let largura = ((por_lado as f32).sqrt() * 2.0).ceil() as usize; // bloco mais largo que fundo
@@ -275,11 +286,17 @@ impl Batalha {
         }
         b.fazer_amigos(0, por_lado, largura);
         b.fazer_amigos(por_lado, homens - por_lado, largura);
+        b.formar_companhias(0, por_lado, largura);
+        b.formar_companhias(por_lado, homens - por_lado, largura);
+        let fundo = |n: usize| 10.0 + n.div_ceil(largura) as f32 * espaco + comando::GENERAL_ATRAS;
+        b.por_general(0, homens as u64, semente, -fundo(por_lado), (0.0, 1.0));
+        b.por_general(1, homens as u64 + 1, semente, fundo(homens - por_lado), (0.0, -1.0));
         b
     }
 
     /// Dois blocos frente a frente, 20 m entre as linhas: lado 0 (azul) com `larg_a` × `fundo_a`,
-    /// lado 1 (vermelho) com `larg_b` × `fundo_b`, centrados em x = 0. Mesma vontade da cena padrão.
+    /// lado 1 (vermelho) com `larg_b` × `fundo_b`, centrados em x = 0. Mesma vontade da cena padrão,
+    /// com companhias e um general por lado.
     pub fn frente(larg_a: usize, fundo_a: usize, larg_b: usize, fundo_b: usize, semente: u64) -> Self {
         let espaco = 0.9;
         let mut b = Batalha::vazia(semente);
@@ -297,6 +314,11 @@ impl Batalha {
         }
         b.fazer_amigos(0, larg_a * fundo_a, larg_a);
         b.fazer_amigos(larg_a * fundo_a, larg_b * fundo_b, larg_b);
+        b.formar_companhias(0, larg_a * fundo_a, larg_a);
+        b.formar_companhias(larg_a * fundo_a, larg_b * fundo_b, larg_b);
+        let atras = |fundo: usize| 10.0 + fundo as f32 * espaco + comando::GENERAL_ATRAS;
+        b.por_general(0, id, semente, -atras(fundo_a), (0.0, 1.0));
+        b.por_general(1, id + 1, semente, atras(fundo_b), (0.0, -1.0));
         b
     }
 
@@ -1095,6 +1117,51 @@ pub fn weidmann(densidade: f32) -> f32 {
 
 #[cfg(all(test, feature = "paralelo"))]
 mod testes {
+    #[test]
+    fn companhias_com_capitao_e_segundo_na_frente() {
+        let b = Batalha::frente(100, 30, 100, 30, 7);
+        assert_eq!(b.companhias.len(), 20);
+        for c in &b.companhias {
+            let (k, s) = (c.capitao as usize, c.segundo as usize);
+            assert_eq!((b.fila[k], b.fila[s]), (0, 0));
+            // Capitão à direita de quem olha para a frente: direita = (fy, -fx).
+            let direita = (b.x[k] - b.x[s]) * b.fy[k] - (b.y[k] - b.y[s]) * b.fx[k];
+            assert!(direita > 0.0, "capitão à esquerda do segundo");
+        }
+        let sem_companhia = (0..b.homens()).filter(|&i| b.companhia[i] == u16::MAX).count();
+        assert_eq!(sem_companhia, 2, "só os dois generais ficam fora das companhias");
+        for lado in 0..2 {
+            let g = b.general[lado] as usize;
+            assert_eq!((b.posto[g], b.lado[g] as usize), (comando::GENERAL, lado));
+        }
+    }
+
+    #[test]
+    fn segundo_assume_e_sem_comando_segue_a_ordem() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 3);
+        let c = &b.companhias[0];
+        let (k, s, ordem) = (c.capitao as usize, c.segundo as usize, c.ordem);
+        assert_eq!(b.comandante(0), Some(k));
+        b.condicao[k] = MORTO;
+        assert_eq!(b.comandante(0), Some(s));
+        b.fuga[s] = 1;
+        assert_eq!(b.comandante(0), None);
+        assert_eq!(b.companhias[0].ordem, ordem);
+        assert_eq!(b.sem_comando(), 1);
+    }
+
+    #[test]
+    fn general_fica_atras_e_firme() {
+        let mut b = Batalha::frente(40, 10, 40, 10, 5);
+        for _ in 0..30 * HZ {
+            b.passo();
+        }
+        for lado in 0..2 {
+            let g = b.general[lado] as usize;
+            assert!(b.apto(g), "general do lado {lado} não está firme aos 30 s");
+        }
+    }
+
     use super::*;
 
     #[test]

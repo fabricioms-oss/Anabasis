@@ -29,7 +29,8 @@ const SEMENTE: u64 = 1415;
 struct Inst {
     pos: [f32; 2],
     dir: [f32; 2],
-    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando.
+    /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando,
+    /// bits 8-9 posto (0 soldado, 1 capitão ou segundo, 2 general).
     estado: u32,
     carga: f32,
     medo: f32,
@@ -350,7 +351,8 @@ impl App {
                     | (b.condicao[i] as u32) << 3
                     | ((b.fuga[i] != 0) as u32) << 5
                     | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6
-                    | ((b.recuo[i] != 0) as u32) << 7,
+                    | ((b.recuo[i] != 0) as u32) << 7
+                    | (b.posto[i] as u32) << 8,
                 carga: b.carga_peito[i],
                 medo: b.medo[i],
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
@@ -371,13 +373,15 @@ impl App {
             let fugindo = self.batalha.fugindo();
             let feridos = self.batalha.feridos();
             let recuando = self.batalha.recuando();
+            let sem_comando = self.batalha.sem_comando();
+            let companhias = self.batalha.companhias.len();
             let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
             let mut q = self.quadros.clone();
             q.sort_by(f32::total_cmp);
             let p95 = q.get(q.len() * 95 / 100).copied().unwrap_or(0.0) * 1000.0;
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
-                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo}\n\
+                 tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo} · companhias sem comando {sem_comando} de {companhias}\n\
                  {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
                 self.tempo_sim,
@@ -388,7 +392,7 @@ impl App {
                 self.ms_quadro,
                 100.0 / self.escala,
                 match self.modo {
-                    0 => "lado e condição (amarelo: fugindo; claro: recuando)",
+                    0 => "lado e condição (amarelo: fugindo; claro: recuando; branco: capitão, segundo e general)",
                     1 => "pressão no peito",
                     2 => "medo",
                     _ => "sangue perdido",
