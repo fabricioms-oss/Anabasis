@@ -135,6 +135,23 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--ordens") {
+        for l in sim::medir_chegada(1) {
+            println!("{l}");
+        }
+        for semente in 1..=2 {
+            for com in [false, true] {
+                println!("{}", sim::medir_giro(semente, com));
+            }
+        }
+        for semente in 1..=3 {
+            for conter in [false, true] {
+                println!("{}", sim::medir_contencao(semente, conter));
+            }
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--luta") {
         println!("{}", luta(maquina));
         return;

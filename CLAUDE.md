@@ -38,7 +38,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.
 1. Exército, 20 mil com pressão e pânico. 1a base (feita) · 1b.1 corpo e empurrão (feita) · 1b.2 quedas, sufocamento, velocidade × densidade (feita) · 1e desenho (feita, adiantada a pedido) · 1c mente e pânico (feita) · 1d combate leve (feita) · 1f bateria e medição (feita).
-2. Ordens que viajam pelo campo. 2a cadeia de comando (feita) · 2b ordens (feita) · 2c viagem (feita) · 2d obediência (feita) · 2e jogo (feita: dá para jogar como general) · 2f testes.
+2. Ordens que viajam pelo campo. 2a cadeia de comando (feita) · 2b ordens (feita) · 2c viagem (feita) · 2d obediência (feita) · 2e jogo (feita: dá para jogar como general) · 2f testes (feita).
 3. Companhia e a troca de degrau.
 4. Pessoal (referência: `proto3d/PLANO.md` do hoste).
 5. Memória, trauma e o depois da batalha.
@@ -65,6 +65,7 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Debandada local: `cargo run --release -p bancada -- --setor` (100 × 30 contra 100 × 30, trecho de 20 filas azuis sem disciplina no meio; fração que já fugiu por distância ao trecho, 3 sementes, cerca de 2 min na nuvem).
 - Envolvimento: `cargo run --release -p bancada -- --envolve` (fundo 50 × 40 contra largo 200 × 10, 2 sementes; frente, fundura e largura do bloco fundo e quantos do largo estão colados aos flancos ou atrás dele; cerca de 1 min).
 - Luta longa: `cargo run --release -p bancada -- --luta` (cena padrão de 20 mil por 240 s com todos os núcleos; ms por passo, mediana / p95, em cada minuto; também roda no modo sem argumentos, com 4 núcleos e com todos).
+- Ordens (2f): `cargo run --release -p bancada -- --ordens` (tempo de chegada por corneta e por mensageiro conforme a distância; giro de ala por ordem no mesmo número; perseguição contida por ordem no neutro; cerca de 12 min na nuvem).
 - Escala: `cargo run --release -p bancada -- --escala` (5, 10, 20 e 30 mil; tempo de mente, corpo e combate; memória estimada).
 - Ver no navegador: https://fabricioms-oss.github.io/Anabasis/ (publicado sozinho a cada push no main pelo `pages.yml`; precisa do GitHub Pages ligado em Settings > Pages > Source: GitHub Actions, que a sessão na nuvem não consegue ligar).
 - Velocidade sem o Fabricio: o `windows.yml` roda a cada push e imprime a bancada (1 e 4 núcleos) no Windows do GitHub; ler com `gh run view ID -R fabricioms-oss/Anabasis --log | grep homens=`. Compara versões; não é o PC de meta. O .exe só é baixado pelo Fabricio no fim de cada etapa.
@@ -168,7 +169,11 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Custo, nuvem, cena padrão (ainda sem ordens; impressão digital igual, e6fa2826e96ba78d): 1 núcleo 12,77 ms, 2 núcleos 9,03 ms.
   - Limites: o mensageiro não tem corpo e corre em linha reta; não há corneteiro nem porta-estandarte por companhia (o sinal não é repetido de unidade em unidade); bandeira e linha de visada não entram; a ordem não se distorce no caminho; o lado vermelho não tem general jogando (só a ordem inicial); os níveis de som, os limiares, a chance de passar a palavra e o tempo para obedecer são estimativas.
 - Pendente no PC de meta: `bancada.exe --luta` com tudo fechado e o p95 dos quadros do `anabasis.exe` na luta (Fabricio adiou).
-- Próximo: Fabricio joga o `.exe`; depois 2f (testes de giro de ala por ordem, perseguição contida por ordem) e o que ele apontar.
+- 2f, testes das ordens (`--ordens`).
+  - Chegada, 200 × 6 contra 200 × 6 parados, general 35 a 96 m dos capitães, tempo até 90% da companhia saber: corneta 0,3–0,6 s (som e voz do capitão); mensageiro 7,0–21,5 s (cerca da distância / 4,5 m/s, mais a palavra subindo as fileiras).
+  - Giro de ala, 50 × 40 contra 200 × 10, 2 sementes: o general vermelho manda cada companhia que passou 5 m da frente azul girar 90° para dentro sem parar (14 companhias). Firmes azuis aos 240 s 1290 → 937 e 1308 → 1049; mortos azuis 43 → 70 e 31 → 48; ninguém quebra. Mandar girar antes de passar da frente (aos 5 s) faz as alas marcharem em cima do próprio centro e o vermelho perde as duas.
+  - Perseguição contida, 100 × 30 contra 100 × 30, 3 sementes: na quebra o general do vencedor manda parar e não perseguir. Em 30 s só 12–39 homens do vencedor sabem (os segundos, atrás, ouvem; na frente o barulho não deixa a palavra passar); mortos do vencido e dispersão do vencedor iguais aos de sem ordem (8–25 mortos; 539–1075 firmes a mais de 15 m do lugar). Ordem a tropa engajada não chega: falta o corneteiro e o porta-estandarte de cada companhia, que repetiam o sinal e que os homens seguiam com os olhos.
+- Próximo: Fabricio joga o `.exe` e aponta o que está errado ou ruim de controlar. Candidatos: corneteiro e porta-estandarte por companhia (o sinal repetido e visto na luta); general vermelho que comanda; texto na tela no Windows.
 
 ## Commits
 Terminar a mensagem de commit com:

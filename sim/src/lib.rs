@@ -1775,6 +1775,165 @@ pub fn medir_envolvimento(semente: u64) -> String {
     linha
 }
 
+/// 2f. Chegada: 200 × 6 contra 200 × 6, todos parados; o general azul manda uma ordem a cada
+/// companhia azul, por corneta (andar devagar) ou por mensageiro (girar um pouco). Para cada companhia,
+/// a distância do general ao capitão e o tempo até 90% da companhia saber.
+pub fn medir_chegada(semente: u64) -> Vec<String> {
+    let mut linhas = Vec::new();
+    for meio in ["corneta", "mensageiro"] {
+        let mut b = Batalha::frente(200, 6, 200, 6, semente);
+        for c in 0..b.companhias.len() {
+            let mut o = *b.companhias[c].ordem();
+            (o.v, o.empurra) = (0.0, false);
+            b.ordenar_ja(c, o);
+        }
+        let g = b.general[0] as usize;
+        let mut alvos = Vec::new();
+        let azuis: Vec<usize> = (0..b.companhias.len()).filter(|&c| b.companhias[c].lado == 0).collect();
+        for c in azuis {
+            let mut o = *b.companhias[c].ultima();
+            if meio == "corneta" {
+                o.v = 0.3;
+            } else {
+                o.giro = 0.3;
+            }
+            b.ordenar(c, o).expect("general");
+            let k = b.companhias[c].capitao as usize;
+            let (dx, dy) = (b.x[k] - b.x[g], b.y[k] - b.y[g]);
+            let membros: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] as usize == c).collect();
+            alvos.push((c, (b.companhias[c].ordens.len() - 1) as u16, (dx * dx + dy * dy).sqrt(), membros, f32::NAN));
+        }
+        for p in 0..60 * HZ as usize {
+            b.passo();
+            let t = (p + 1) as f32 / HZ as f32;
+            for a in alvos.iter_mut().filter(|a| a.4.is_nan()) {
+                let sabem = a.3.iter().filter(|&&i| b.ordem_versao[i] >= a.1).count();
+                if sabem * 10 >= a.3.len() * 9 {
+                    a.4 = t;
+                }
+            }
+        }
+        let mut linha = format!("chegada meio={meio} |");
+        for a in &alvos {
+            linha += &format!(" {:.0} m: {:.1} s |", a.2, a.4);
+        }
+        linhas.push(linha);
+    }
+    linhas
+}
+
+/// 2f. Giro de ala: 50 × 40 (azul) contra 200 × 10 (vermelho). Com `com_ordem`, o general vermelho
+/// manda cada companhia que passa ao lado da frente azul girar 90° para dentro, sem parar de avançar,
+/// quando ela já passou 5 m da primeira fileira azul (olhado a cada segundo, nos primeiros 60 s).
+pub fn medir_giro(semente: u64, com_ordem: bool) -> String {
+    let mut b = Batalha::frente(50, 40, 200, 10, semente);
+    let mut mandadas = 0;
+    let meia = 50.0 * 0.9 * 0.5 + 5.0;
+    let mut ja = vec![false; b.companhias.len()];
+    for p in 0..60 * HZ as usize {
+        b.passo();
+        if !com_ordem || (p + 1) % HZ as usize != 0 {
+            continue;
+        }
+        // Frente azul: o mais adiantado dos firmes azuis.
+        let frente_azul = (0..b.homens()).filter(|&i| b.lado[i] == 0 && b.apto(i)).map(|i| b.y[i]).fold(f32::MIN, f32::max);
+        for c in 0..b.companhias.len() {
+            let comp = &b.companhias[c];
+            if ja[c] || comp.lado != 1 || comp.ox.abs() < meia || comp.oy > frente_azul - 5.0 {
+                continue;
+            }
+            let mut o = *comp.ultima();
+            // O vermelho olha para -y: a esquerda dele é +x. Quem está em +x gira para a direita.
+            o.giro = if comp.ox > 0.0 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 };
+            o.v = 1.0;
+            ja[c] = true;
+            if b.ordenar(c, o).is_ok() {
+                mandadas += 1;
+            }
+        }
+    }
+    let r = medir_batalha(b, 180.0);
+    format!(
+        "giro semente={semente} ordem={com_ordem} companhias={mandadas} | vence={} quebra_s={:.0} | firmes azul {} vermelho {} | mortos azul {} vermelho {}",
+        match r.vencedor {
+            Some(0) => "azul",
+            Some(_) => "vermelho",
+            None => "ninguém",
+        },
+        r.t_quebra + 60.0,
+        r.firmes[0],
+        r.firmes[1],
+        r.mortos[0],
+        r.mortos[1]
+    )
+}
+
+/// 2f. Perseguição contida: 100 × 30 contra 100 × 30. Quando um lado quebra (firmes abaixo de 40%),
+/// com `conter` o general do vencedor manda todas as suas companhias parar e não perseguir. Mede,
+/// nos 30 s seguintes, os mortos do vencido e quantos firmes do vencedor ficaram a mais de 15 m do
+/// lugar na companhia.
+pub fn medir_contencao(semente: u64, conter: bool) -> String {
+    let mut b = Batalha::frente(100, 30, 100, 30, semente);
+    let total = [b.lado.iter().filter(|&&l| l == 0).count(), b.lado.iter().filter(|&&l| l == 1).count()];
+    let mortos = |b: &Batalha, l: u8| (0..b.homens()).filter(|&i| b.lado[i] == l && b.condicao[i] == MORTO).count();
+    let mut quebra = None;
+    for p in 0..240 * HZ as usize {
+        b.passo();
+        if (p + 1) % HZ as usize == 0 {
+            for l in 0..2u8 {
+                let f = (0..b.homens()).filter(|&i| b.lado[i] == l && b.apto(i)).count();
+                if (f as f32) < QUEBRA * total[l as usize] as f32 {
+                    quebra = Some((l, (p + 1) as f32 / HZ as f32));
+                }
+            }
+            if quebra.is_some() {
+                break;
+            }
+        }
+    }
+    let Some((vencido, t)) = quebra else {
+        return format!("contencao semente={semente} conter={conter} | ninguém quebrou em 240 s");
+    };
+    let vencedor = 1 - vencido;
+    if conter {
+        for c in 0..b.companhias.len() {
+            if b.companhias[c].lado == vencedor {
+                let mut o = *b.companhias[c].ultima();
+                (o.v, o.empurra, o.persegue) = (0.0, false, false);
+                let _ = b.ordenar(c, o);
+            }
+        }
+    }
+    let antes = mortos(&b, vencido);
+    for _ in 0..30 * HZ {
+        b.passo();
+    }
+    let longe = (0..b.homens())
+        .filter(|&i| b.lado[i] == vencedor && b.apto(i) && b.companhia[i] != u16::MAX)
+        .filter(|&i| {
+            let comp = &b.companhias[b.companhia[i] as usize];
+            let (lx, ly) = comp.lugar(b.lugar[i], &comp.ordens[b.ordem_versao[i] as usize]);
+            let (dx, dy) = (lx - b.x[i], ly - b.y[i]);
+            dx * dx + dy * dy > 225.0
+        })
+        .count();
+    let sabem = (0..b.homens())
+        .filter(|&i| b.lado[i] == vencedor && b.apto(i) && b.companhia[i] != u16::MAX)
+        .filter(|&i| {
+            let comp = &b.companhias[b.companhia[i] as usize];
+            !comp.ordens[b.ordem_versao[i] as usize].persegue
+        })
+        .count();
+    format!(
+        "contencao semente={semente} conter={conter} | quebra {:.0} s ({}) | vencido morre {} em 30 s | vencedor: {} firmes a mais de 15 m do lugar, {} sabem 'não perseguir'",
+        t,
+        if vencido == 0 { "azul" } else { "vermelho" },
+        mortos(&b, vencido) - antes,
+        longe,
+        sabem
+    )
+}
+
 /// Escala: ms por passo, ms médio por parte (mente, corpo, combate) e memória estimada, com `nucleos`.
 #[cfg(feature = "paralelo")]
 pub fn medir_escala(homens: usize, passos: u64, nucleos: usize) -> (Vec<f64>, [f64; 3], usize) {
