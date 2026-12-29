@@ -2,7 +2,7 @@
 
 Antes de qualquer coisa, ler nesta ordem:
 1. `CLAUDE.md` — regras de trabalho, economia de cota, princípios do jogo, decisões, como rodar e o registro de medidas. Vale para todas as IAs, não só para o Claude.
-2. `PLANO.md` — visão, contradições em aberto, riscos e o plano detalhado da etapa 1.
+2. `PLANO.md` — visão, contradições, riscos, o plano detalhado das etapas 1 e 2 e a lista única de pendências, em ordem.
 
 Resumo das regras que mais importam:
 - Perguntar ao Fabricio antes de produzir qualquer coisa: plano curto, esperar o "sim".

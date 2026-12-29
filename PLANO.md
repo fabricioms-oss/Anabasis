@@ -14,7 +14,7 @@ Três degraus de zoom, com zoom contínuo dentro de cada um. Em cada degrau o jo
 
 **Futuro**: soldados passam de uma batalha para outra. A ficha de cada homem nasce separada da batalha e pode ser salva.
 
-## Contradições em aberto (decidir antes da etapa 2)
+## Contradições (1, 2 e 5 decididas; 3 e 4 só se resolvem na etapa 4)
 1. **Salto de degrau contra atraso das ordens.** Dar a ordem como general e saltar para o capitão que vai recebê-la permite cumpri-la antes do mensageiro chegar. Precisa de regra (ex.: ao saltar, só agir sobre o que aquele homem sabe). **Decidido (29/12/2026):** o jogador é sempre uma pessoa no campo; ao descer, vira aquele capitão e manda por voz só na companhia dele. Fica aceito, como concessão, que ele leva consigo o plano do general: pode estar em um lugar só, e as outras companhias continuam esperando o mensageiro.
 2. **O que o general vê.** A câmera de exército mostra o estado real de 30 mil homens na hora, informação que o general não teria; isso esvazia mensageiros e bandeiras. Limitar ao que ele e os relatos alcançam, ou aceitar como concessão. **Decidido:** vê tudo, ao vivo, no zoom máximo. O realismo do comando fica no atraso, na perda e no erro das ordens.
 3. **Leve igual ao completo, em média.** Não há com que comparar na etapa 1 (o completo só chega na 4), e com 20 mil não dá para rodar o completo. Saída: calibrar os dois contra dados reais e, na etapa 4, comparar os dois em batalhas pequenas. No hoste essa comparação (item 15 do `proto3d/PLANO.md`) nunca foi feita.
@@ -22,11 +22,11 @@ Três degraus de zoom, com zoom contínuo dentro de cada um. Em cada degrau o jo
 5. **"O tempo nunca para" vale para acelerar?** Batalhas reais duravam horas. Pergunta ao autor. **Decidido:** acelera até 4×, nunca pausa; no navegador, só 1×.
 
 ## Riscos (do mais grave ao menos grave)
-1. **Pressão que não chega à frente.** Problema aberto do hoste em Azincourt. Causas prováveis: a força anda um homem por iteração do cálculo (o hoste usa passo de 1/15 s), e as fileiras de trás param no lugar da formação em vez de empurrar. Resposta: massa e rigidez reais, passos internos curtos, fileiras de trás empurrando por urgência individual. Primeiro teste da 1b.
+1. **Pressão que não chega à frente.** Problema aberto do hoste em Azincourt. Causas prováveis: a força anda um homem por iteração do cálculo (o hoste usa passo de 1/15 s), e as fileiras de trás param no lugar da formação em vez de empurrar. Resposta: massa e rigidez reais, passos internos curtos, fileiras de trás empurrando por urgência individual. Primeiro teste da 1b. **Resolvido na 1b.1:** a força chega inteira à frente em todas as profundidades testadas (ver `CLAUDE.md`).
 2. **Resultado mudar com a máquina.** Regra do determinismo no `CLAUDE.md`. Já conferido na 1a: mesma impressão digital no Linux e no Windows, com 1, 2 e 8 núcleos.
 3. **Medir só vale no PC de meta.** A nuvem tem 2 núcleos e nenhuma placa de vídeo.
-4. **Os degraus rodam juntos.** No degrau 3, os 20 mil continuam no modelo leve, mais a companhia e os corpos completos. A etapa 1 não pode usar a CPU inteira.
-5. **Fronteira entre modelos.** Homem completo empurrando e golpeando homem leve. O estado leve guarda desde já a ação (guarda, golpe, recuperação, caído, rastejando), a ferida por região do corpo e o rumo, para o corpo completo retomar sem salto.
+4. **Os degraus rodam juntos.** No degrau 3, os 20 mil continuam no modelo leve, mais a companhia e os corpos completos. A etapa 1 não pode usar a CPU inteira. Medido no PC de meta: na luta longa, com 4 núcleos, o pior p95 até o 3º minuto usa 43% do passo (antes do corte de custo dos caídos).
+5. **Fronteira entre modelos.** Homem completo empurrando e golpeando homem leve. O estado leve guarda desde já a ação (guarda, golpe, recuperação, caído, rastejando), a ferida por região do corpo e o rumo, para o corpo completo retomar sem salto. (Rastejar ainda não existe: ver Pendências.)
 6. **Mente de 30 mil.** Percepção (quem vê quem) costuma pesar. Limitar a vizinhos próximos e a um campo de som numa grade.
 7. **Combinações crescem rápido.** Figurinhas (poses × direções × equipamento × feridas) e calibração (arma × armadura × treino). Manter poucas épocas até a etapa 4.
 
@@ -40,10 +40,10 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
   - coluna de 50 fileiras contra uma parede: a força chega à frente? Em quanto tempo?
   - velocidade × densidade comparada com medições de multidões reais (Weidmann; Fruin; Helbing, turbulência de multidão). Números a conferir nas fontes, mais de uma fonte por medida.
   - densidade máxima e esmagamento.
-- **1c. Mente e pânico** (feita, ver `CLAUDE.md`). Medo, cansaço, dor, disciplina, coragem, laços com vizinhos e confiança (traços estáveis na `ficha`, estado do momento na `sim`). Percepção local: vizinho caindo ou fugindo, inimigo no flanco, grito. Fugir é decisão de cada um. Teste: a fuga começa num ponto e se espalha sem regra geral; com disciplina alta, se espalha menos.
+- **1c. Mente e pânico** (feita, menos confiança e grito; ver `CLAUDE.md` e Pendências). Medo, cansaço, dor, disciplina, coragem, laços com vizinhos e confiança (traços estáveis na `ficha`, estado do momento na `sim`). Percepção local: vizinho caindo ou fugindo, inimigo no flanco, grito. Fugir é decisão de cada um. Teste: a fuga começa num ponto e se espalha sem regra geral; com disciplina alta, se espalha menos.
 - **1d. Combate leve** (feita, ver `CLAUDE.md`). A arma precisa de setor livre e pode acertar amigo. Ferida por região do corpo, no mesmo formato que o degrau 3 vai usar. Tabela arma × armadura provisória, marcada como estimativa até a etapa 4. Ação de cada homem guardada (risco 5).
 - **1e. Desenho** (feita antes da 1c e da 1d, a pedido do Fabricio, para ver o que existe; também no navegador). 30 mil silhuetas planas provisórias, zoom contínuo, cor por lado, camadas de diagnóstico (pressão e medo). Passo da simulação independente do quadro. Primeira versão para assistir; sem ordens do jogador.
-- **1f. Bateria e medição** (feita, ver `CLAUDE.md`; correções propostas lá).
+- **1f. Bateria e medição** (feita, ver `CLAUDE.md`; das cinco correções propostas lá, pulsos, perseguição e envolvimento entraram, a debandada local só precisou de teste e o custo do corpo foi avaliado e não feito). Falta o p95 dos quadros no PC de meta.
   - exércitos iguais ≈ 50/50 em várias sementes;
   - coluna funda contra rasa, e o inverso (sem profundidade o resultado tem que mudar);
   - pânico emergente;
@@ -54,13 +54,44 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 2. Ordens que viajam pelo campo (trombeta, bandeira, mensageiro, voz).
    - **2a. Cadeia de comando** (feita, ver `CLAUDE.md`): companhias de 10 filas com capitão (frente, ponta direita) e segundo (última fileira, ponta esquerda, como o optio), que assume se o capitão cai ou foge (Políbio 6.24); sem os dois, a companhia segue a última ordem. Um general por lado, homem de verdade, parado 30 m atrás do centro.
    - **2b. Ordens** (feita, ver `CLAUDE.md`): avançar, parar, recuar, girar a ala, alargar ou estreitar a frente, cerrar fileiras, perseguir ou não. Exige que cada homem saiba o seu lugar na formação (em relação ao capitão), não só uma velocidade.
-   - **2c. Viagem** (feita, ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
-   - **2d. Obediência** (feita): cumprir conforme disciplina, medo e confiança no capitão.
-   - **2e. Jogo** (feita): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
+   - **2c. Viagem** (feita em parte: corneta, mensageiro e voz; falta a bandeira e o mensageiro desviar da luta; ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
+   - **2d. Obediência** (feita com disciplina e medo; falta a confiança): cumprir conforme disciplina, medo e confiança no capitão.
+   - **2e. Jogo** (código pronto, nunca visto rodando nem jogado): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
    - **2f. Testes** (feita, ver `CLAUDE.md`): tempo de chegada por distância e meio, fração que cumpre, giro da ala por ordem (envolvimento), perseguição contida por ordem, custo.
 3. Companhia e a troca de degrau.
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.
 5. Memória, trauma e o depois da batalha.
+
+## Pendências
+Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
+
+**Etapa 1**
+1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta e repetir `bancada.exe --luta` com tudo fechado. O título da janela do Windows deixou de mostrar quadros por segundo e p95 na 2e (só a página mostra): sem devolver isso (item 5), a primeira medida não dá para fazer.
+2. 1f: exércitos iguais ≈ 50/50. A bateria neutra depois da 2d quebra nas 8 sementes, mas o registro não diz quantas cada lado venceu.
+3. 1b: segunda fonte para velocidade × densidade (só Weidmann foi comparado; falta a turbulência de multidão de Helbing) e registro da densidade máxima.
+4. Número de soldados ajustável para PCs mais fracos (instruções do projeto): hoje são 20 mil fixos no jogo.
+
+**Etapa 2**
+5. 2e: Fabricio jogar e apontar o que está errado. No Windows, o painel é só o título da janela e o console: falta texto na tela, com quadros por segundo e p95.
+6. 2c: ordem a tropa em luta não chega (medido na 2f). Falta corneteiro e porta-estandarte por companhia, com a bandeira vista em linha de visada, que faz parte das ordens decididas.
+7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
+8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
+9. 2a: general vermelho que comande; hoje só vale a ordem inicial.
+10. 2d: confiança no capitão e no general (vem da 1c) e o grito na percepção.
+11. 2c: mensageiro com corpo e que desvie da luta; elmo atrapalhando ouvir.
+12. 2f: repetir `--ordens`, medido antes da mudança das ordens em sequência.
+13. 2e: tempo 4× na luta longa não medido. Estimativa pelas medidas de 4 núcleos: não acompanha (4 passos de 12 a 14 ms em 33 ms, antes do corte de custo dos caídos).
+
+**Etapa 3**
+14. Plano detalhado da etapa, que ainda não existe: descer para o capitão, voz como único meio dele, ordens do general ainda viajando, outros comandantes seguindo a última ordem conforme o temperamento.
+
+**Etapa 4**
+15. Escudo e lança como corpos (hoje o escudo é só um fator de defesa e a estocada não empurra) e rastejar, para quem tem a perna inutilizada.
+16. Comparar o cálculo leve com o completo em batalhas pequenas (contradição 3).
+17. Figurinhas geradas do modelo 3D no lugar das silhuetas (contradição 4).
+
+**Sem etapa marcada**
+18. Época da batalha: a definir pelo Fabricio.
 
 ## Referências do hoste
 - `CLAUDE.md` do hoste: regras de economia (já trazidas para o `CLAUDE.md` daqui).
