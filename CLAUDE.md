@@ -31,7 +31,9 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 ## Decisões
 - Etapa 1: infantaria genérica configurável (a pé, lança e escudo), sem época. Combate leve entra na etapa 1.
 - Medição no PC de meta com o .exe gerado pelo GitHub.
-- Em aberto, decidir antes da etapa 2: como o salto de degrau convive com o atraso das ordens; o que o general vê de cima. Pergunta: o tempo pode acelerar?
+- Salto de degrau e atraso das ordens (decidido em 29/12/2026): o jogador é sempre uma pessoa no campo. No degrau exército é o general; ao descer para a companhia, passa a ser aquele capitão. As ordens saem de onde essa pessoa está e viajam no tempo real (corneta, bandeira, mensageiro, voz). O que o general já mandou continua viajando enquanto o jogador está embaixo.
+- O que o general vê (decidido): tudo, ao vivo, com o zoom máximo de distância. O realismo do comando fica no atraso, na perda e no erro das ordens, não numa vista escondida.
+- Tempo (decidido): pode acelerar até 4×, nunca pausa. No navegador, só 1×.
 
 ## Etapas
 Detalhe, contradições e riscos em `PLANO.md`.

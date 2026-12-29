@@ -15,11 +15,11 @@ Três degraus de zoom, com zoom contínuo dentro de cada um. Em cada degrau o jo
 **Futuro**: soldados passam de uma batalha para outra. A ficha de cada homem nasce separada da batalha e pode ser salva.
 
 ## Contradições em aberto (decidir antes da etapa 2)
-1. **Salto de degrau contra atraso das ordens.** Dar a ordem como general e saltar para o capitão que vai recebê-la permite cumpri-la antes do mensageiro chegar. Precisa de regra (ex.: ao saltar, só agir sobre o que aquele homem sabe).
-2. **O que o general vê.** A câmera de exército mostra o estado real de 30 mil homens na hora, informação que o general não teria; isso esvazia mensageiros e bandeiras. Limitar ao que ele e os relatos alcançam, ou aceitar como concessão.
+1. **Salto de degrau contra atraso das ordens.** Dar a ordem como general e saltar para o capitão que vai recebê-la permite cumpri-la antes do mensageiro chegar. Precisa de regra (ex.: ao saltar, só agir sobre o que aquele homem sabe). **Decidido (29/12/2026):** o jogador é sempre uma pessoa no campo; ao descer, vira aquele capitão e manda por voz só na companhia dele. Fica aceito, como concessão, que ele leva consigo o plano do general: pode estar em um lugar só, e as outras companhias continuam esperando o mensageiro.
+2. **O que o general vê.** A câmera de exército mostra o estado real de 30 mil homens na hora, informação que o general não teria; isso esvazia mensageiros e bandeiras. Limitar ao que ele e os relatos alcançam, ou aceitar como concessão. **Decidido:** vê tudo, ao vivo, no zoom máximo. O realismo do comando fica no atraso, na perda e no erro das ordens.
 3. **Leve igual ao completo, em média.** Não há com que comparar na etapa 1 (o completo só chega na 4), e com 20 mil não dá para rodar o completo. Saída: calibrar os dois contra dados reais e, na etapa 4, comparar os dois em batalhas pequenas. No hoste essa comparação (item 15 do `proto3d/PLANO.md`) nunca foi feita.
 4. **Figurinhas "geradas do modelo 3D" antes do modelo existir.** Na etapa 1 são provisórias. As medidas do corpo ficam fixadas já na `ficha`, fonte única para os três degraus.
-5. **"O tempo nunca para" vale para acelerar?** Batalhas reais duravam horas. Pergunta ao autor.
+5. **"O tempo nunca para" vale para acelerar?** Batalhas reais duravam horas. Pergunta ao autor. **Decidido:** acelera até 4×, nunca pausa; no navegador, só 1×.
 
 ## Riscos (do mais grave ao menos grave)
 1. **Pressão que não chega à frente.** Problema aberto do hoste em Azincourt. Causas prováveis: a força anda um homem por iteração do cálculo (o hoste usa passo de 1/15 s), e as fileiras de trás param no lugar da formação em vez de empurrar. Resposta: massa e rigidez reais, passos internos curtos, fileiras de trás empurrando por urgência individual. Primeiro teste da 1b.
