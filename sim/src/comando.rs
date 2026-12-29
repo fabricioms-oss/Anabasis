@@ -4,9 +4,10 @@
 //! companhia (um bloco de filas da formação) tem um capitão e um segundo, também homens da formação.
 //! Fonte: Políbio 6.24 descreve dois centuriões por manípulo; com os dois presentes, o primeiro
 //! comanda a metade direita e o segundo a esquerda; se um falta, o outro comanda o todo, para que a
-//! unidade nunca fique sem chefe. Aqui o capitão fica na primeira fileira, na ponta direita, e o
-//! segundo na ponta esquerda. Se o capitão cai, desmaia, morre ou foge, o segundo comanda; sem os
-//! dois, a companhia segue a última ordem que tinha.
+//! unidade nunca fique sem chefe; e o optio, o segundo em comando, ficava atrás da última fileira e
+//! mantinha os homens em formação. Aqui o capitão fica na primeira fileira, na ponta direita, e o
+//! segundo na última fileira, na ponta esquerda, longe do barulho da frente. Se o capitão cai,
+//! desmaia, morre ou foge, o segundo comanda; sem os dois, a companhia segue a última ordem que tinha.
 //!
 //! 2b. Cada homem tem um lugar na companhia (fila e fileira). A companhia é um referencial: a frente
 //! (para onde olha) e o meio da primeira fileira. O referencial não manda em ninguém: a cada passo é
@@ -75,6 +76,8 @@ pub struct Companhia {
     pub fy: f32,
     /// Quanto do giro da ordem ainda falta, em radianos.
     pub giro_resta: f32,
+    /// Homens da companhia na formação.
+    pub homens: u32,
 }
 
 impl Companhia {
@@ -161,6 +164,17 @@ impl Batalha {
             s.1 += (self.y[i] - (ly - comp.oy)) as f64;
             s.2 += 1;
         }
+        // O referencial segue a ordem que o comandante conhece; uma nova começa o giro dela.
+        for c in 0..nc {
+            if let Some(k) = self.comandante(c) {
+                let v = self.ordem_versao[k];
+                let comp = &mut self.companhias[c];
+                if v > comp.versao {
+                    comp.versao = v;
+                    comp.giro_resta = comp.ordens[v as usize].giro;
+                }
+            }
+        }
         for (c, &(sx, sy, n)) in soma.iter().enumerate() {
             let comp = &mut self.companhias[c];
             if n > 0 {
@@ -226,9 +240,9 @@ impl Batalha {
     }
 
     /// Divide um bloco já posto (índices `base..base + n`, fileira por fileira, da coluna 0 à última)
-    /// em companhias de `FILAS_POR_COMPANHIA` filas e escolhe capitão e segundo na primeira fileira:
-    /// o capitão na ponta direita de quem olha para a frente, o segundo na esquerda. O lugar de cada
-    /// homem conta da esquerda para a direita, fileira por fileira.
+    /// em companhias de `FILAS_POR_COMPANHIA` filas e escolhe o capitão (primeira fileira, ponta direita
+    /// de quem olha para a frente) e o segundo (última fileira, ponta esquerda). O lugar de cada homem
+    /// conta da esquerda para a direita, fileira por fileira.
     pub(crate) fn formar_companhias(&mut self, base: usize, n: usize, largura: usize) {
         let fundo = n.div_ceil(largura);
         let lado = self.lado[base];
@@ -259,14 +273,18 @@ impl Batalha {
             let (dir, esq) = if direita_cresce { (col1 - 1, col0) } else { (col0, col1 - 1) };
             let i = base + dir;
             self.posto[i] = OFICIAL;
-            if esq != dir {
-                self.posto[base + esq] = OFICIAL;
+            // O segundo, como o optio: na última fileira que existe nessa fila, na ponta esquerda.
+            let ultima = (0..fundo).rev().find(|&f| base + f * largura + esq < base + n).unwrap_or(0);
+            let seg = base + ultima * largura + esq;
+            let tem_segundo = seg != i;
+            if tem_segundo {
+                self.posto[seg] = OFICIAL;
             }
             let v = self.ordem_vx[i] * fx + self.ordem_vy[i] * fy;
             self.companhias.push(Companhia {
                 lado,
                 capitao: i as u32,
-                segundo: if esq != dir { (base + esq) as u32 } else { NENHUM },
+                segundo: if tem_segundo { seg as u32 } else { NENHUM },
                 ordens: vec![Ordem {
                     v,
                     esforco: self.ordem_esforco[i],
@@ -282,6 +300,7 @@ impl Batalha {
                 fx,
                 fy,
                 giro_resta: 0.0,
+                homens: (0..fundo).map(|f| (col0..col1).filter(|&c| base + f * largura + c < base + n).count()).sum::<usize>() as u32,
             });
             col0 = col1;
         }

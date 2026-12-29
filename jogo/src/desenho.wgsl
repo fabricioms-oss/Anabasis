@@ -76,6 +76,7 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     let ferido = ((i.estado >> 6u) & 1u) == 1u;
     let recuando = ((i.estado >> 7u) & 1u) == 1u;
     let posto = (i.estado >> 8u) & 3u;
+    let escolhida = ((i.estado >> 10u) & 1u) == 1u;
 
     var cor = select(vec3<f32>(0.32, 0.52, 0.95), vec3<f32>(0.92, 0.34, 0.26), lado == 1u);
     if (caido) {
@@ -96,10 +97,15 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     if (fugindo) {
         cor = mix(cor, vec3<f32>(1.0, 0.88, 0.2), 0.7);
     }
+    if (escolhida) {
+        cor = mix(cor, vec3<f32>(0.3, 1.0, 0.45), 0.45);
+    }
     if (posto == 1u) {
         cor = mix(cor, vec3<f32>(1.0, 1.0, 1.0), 0.55);
     } else if (posto == 2u) {
         cor = mix(cor, vec3<f32>(1.0, 1.0, 1.0), 0.85);
+    } else if (posto == 3u) {
+        cor = vec3<f32>(1.0, 1.0, 0.55);
     }
     if (cam.modo == 2u) {
         // Medo: azul calmo, amarelo a meio, vermelho no pânico.

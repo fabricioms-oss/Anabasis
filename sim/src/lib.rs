@@ -12,6 +12,7 @@
 
 pub mod combate;
 pub mod comando;
+pub mod sinal;
 pub mod corpo;
 mod grade;
 pub mod mente;
@@ -136,6 +137,10 @@ pub struct Batalha {
     pub lugar: Vec<u16>,
     pub ordem_versao: Vec<u16>,
     soma_companhia: Vec<(f64, f64, u32)>,
+    /// Ordens a caminho (2c) e avisos para o jogador.
+    pub toques: Vec<sinal::Toque>,
+    pub mensageiros: Vec<sinal::Mensageiro>,
+    pub avisos: Vec<String>,
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,
@@ -454,6 +459,9 @@ impl Batalha {
         let mut campo = std::mem::take(&mut self.campo);
         campo.montar(self);
         self.campo = campo;
+        if !self.companhias.is_empty() {
+            self.sinais_passo();
+        }
         let mut ps = std::mem::take(&mut self.pensamentos);
         let b = &*self;
         #[cfg(feature = "paralelo")]
@@ -475,6 +483,9 @@ impl Batalha {
             self.quer_golpe[i] = p.quer_golpe;
             self.mira_x[i] = p.mira_x;
             self.mira_y[i] = p.mira_y;
+            if p.aprende > self.ordem_versao[i] {
+                self.ordem_versao[i] = p.aprende;
+            }
         }
         self.pensamentos = ps;
     }
@@ -589,7 +600,7 @@ impl Batalha {
     }
 
     /// Número de 0 a 1 sorteado de forma determinística por homem, passo e subpasso.
-    fn sorte(&self, i: usize, sub: u32) -> f32 {
+    pub(crate) fn sorte(&self, i: usize, sub: u32) -> f32 {
         let tempo = self.passo * SUBPASSOS as u64 + sub as u64;
         let mut s = ficha::sorteio::Sorteio::novo(
             self.semente ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (tempo << 20),
@@ -1139,12 +1150,12 @@ pub fn weidmann(densidade: f32) -> f32 {
 #[cfg(all(test, feature = "paralelo"))]
 mod testes {
     #[test]
-    fn companhias_com_capitao_e_segundo_na_frente() {
+    fn companhias_com_capitao_na_frente_e_segundo_atras() {
         let b = Batalha::frente(100, 30, 100, 30, 7);
         assert_eq!(b.companhias.len(), 20);
         for c in &b.companhias {
             let (k, s) = (c.capitao as usize, c.segundo as usize);
-            assert_eq!((b.fila[k], b.fila[s]), (0, 0));
+            assert_eq!((b.fila[k], b.fila[s]), (0, 29));
             // Capitão à direita de quem olha para a frente: direita = (fy, -fx).
             let direita = (b.x[k] - b.x[s]) * b.fy[k] - (b.y[k] - b.y[s]) * b.fx[k];
             assert!(direita > 0.0, "capitão à esquerda do segundo");
@@ -1256,6 +1267,76 @@ mod testes {
         rodar_s(&mut b, 25.0);
         let depois = largura(&b);
         assert!(depois > 1.7 * antes, "frente de {antes:.1} m foi só para {depois:.1} m");
+    }
+
+    fn sabem(b: &Batalha, c: usize, v: u16) -> f32 {
+        let h = da_companhia(b, c);
+        h.iter().filter(|&&i| b.ordem_versao[i] >= v).count() as f32 / h.len() as f32
+    }
+
+    #[test]
+    fn corneta_e_voz_no_silencio() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 4);
+        let mut o = *b.companhias[0].ultima();
+        o.v = 0.0;
+        assert_eq!(b.ordenar(0, o), Ok("corneta"));
+        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        rodar_s(&mut b, 3.0);
+        let cap = b.companhias[0].capitao as usize;
+        assert_eq!(b.ordem_versao[cap], v, "o capitão não ouviu a corneta");
+        assert!(sabem(&b, 0, v) > 0.9, "só {:.0}% sabem em 3 s", 100.0 * sabem(&b, 0, v));
+        assert!(sabem(&b, 1, v) == 0.0, "a ordem vazou para outra companhia");
+    }
+
+    #[test]
+    fn mensageiro_leva_ordem_de_forma() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 4);
+        parar_todos(&mut b);
+        let mut o = *b.companhias[0].ultima();
+        o.giro = std::f32::consts::FRAC_PI_4;
+        assert_eq!(b.ordenar(0, o), Ok("mensageiro"));
+        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        rodar_s(&mut b, 3.0);
+        assert!(sabem(&b, 0, v) == 0.0, "a ordem chegou antes do mensageiro");
+        rodar_s(&mut b, 17.0);
+        assert_eq!(b.mensageiros[0].estado, sinal::Viagem::Chegou);
+        assert!(sabem(&b, 0, v) > 0.8, "só {:.0}% sabem em 20 s", 100.0 * sabem(&b, 0, v));
+        let comp = &b.companhias[0];
+        assert!(comp.fy < 0.95, "a companhia não começou a girar (frente {:.2}, {:.2})", comp.fx, comp.fy);
+    }
+
+    #[test]
+    fn barulho_da_luta_cala_a_voz() {
+        let mut b = Batalha::frente(100, 10, 100, 10, 4);
+        rodar_s(&mut b, 15.0);
+        let frente = (0..b.homens()).find(|&i| b.lado[i] == 0 && b.fila[i] == 0 && b.apto(i)).expect("alguém na frente");
+        let r_frente = b.campo.ruido_em(b.x[frente], b.y[frente]);
+        let g = b.general[0] as usize;
+        let r_general = b.campo.ruido_em(b.x[g], b.y[g]);
+        assert!(r_frente > 1e9, "barulho na frente {r_frente:.2e} (menos de 90 dB)");
+        assert!(r_general < r_frente / 30.0, "o general ouve {r_general:.2e}, a frente {r_frente:.2e}");
+        assert!(sinal::a_distancia(sinal::VOZ_1M, 25.0) < sinal::LIMIAR_FALA * r_frente, "na frente a voz a 5 m ainda se entende");
+    }
+
+    #[test]
+    fn com_medo_nao_aceita_avancar() {
+        let mut b = Batalha::frente(20, 5, 20, 5, 4);
+        parar_todos(&mut b);
+        for i in 0..b.homens() {
+            b.fichas[i].tracos.disciplina = 0.9;
+            if b.companhia[i] == 0 {
+                b.medo[i] = 0.8;
+            }
+        }
+        for c in [0, 1] {
+            let mut o = *b.companhias[c].ultima();
+            o.v = 0.8;
+            b.ordenar(c, o).expect("general");
+        }
+        let v = (b.companhias[0].ordens.len() - 1) as u16;
+        rodar_s(&mut b, 4.0);
+        assert!(sabem(&b, 0, v) < 0.3, "{:.0}% com medo aceitaram avançar", 100.0 * sabem(&b, 0, v));
+        assert!(sabem(&b, 1, v) > 0.8, "só {:.0}% calmos aceitaram", 100.0 * sabem(&b, 1, v));
     }
 
     #[test]

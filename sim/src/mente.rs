@@ -57,6 +57,10 @@ pub const PESO_INIMIGO: f32 = 0.15;
 pub const PESO_RECUO: f32 = 0.4;
 /// Menos de 5 companheiros à vista. Estimativa.
 pub const PESO_SOZINHO: f32 = 0.3;
+/// 2d: companhia sem ninguém para comandar (capitão e segundo caídos, mortos ou fugindo). Na Guerra das
+/// Gálias (2.25), com os centuriões da coorte mortos e o porta-estandarte caído, os de trás começam a
+/// sair da luta. Estimativa.
+pub const PESO_SEM_CHEFE: f32 = 0.3;
 /// Cada amigo em pé a menos de 1,5 m tira isto do medo (até 3 amigos). Estimativa.
 pub const ALIVIO_AMIGO: f32 = 0.12;
 
@@ -128,6 +132,8 @@ pub(crate) struct Pensamento {
     pub mira_x: f32,
     pub mira_y: f32,
     pub recuo: u8,
+    /// Versão da ordem da companhia que ele passa a seguir (2c); 0 se nada mudou.
+    pub aprende: u16,
 }
 
 /// Resumo de uma célula de 5 m para um lado.
@@ -147,6 +153,9 @@ pub(crate) struct Campo {
     larg: usize,
     alt: usize,
     celulas: Vec<[Celula; 2]>,
+    /// Barulho em cada célula (potência relativa, ver `sinal.rs`), só quando há companhias.
+    ruido: Vec<f32>,
+    luta: Vec<(f32, f32, f32)>,
 }
 
 impl Campo {
@@ -186,6 +195,52 @@ impl Campo {
                 }
             } else {
                 c.caidos += 1;
+            }
+        }
+        if b.companhias.is_empty() {
+            self.ruido.clear();
+        } else {
+            self.montar_ruido();
+        }
+    }
+
+    /// Barulho no ponto: o fundo mais o de quem luta. Sem companhias, só o fundo.
+    pub fn ruido_em(&self, x: f32, y: f32) -> f32 {
+        if self.ruido.is_empty() {
+            return crate::sinal::FUNDO;
+        }
+        let (gx, gy) = self.celula_de(x, y);
+        self.ruido[gy * self.larg + gx]
+    }
+
+    /// Barulho por célula: cada célula com homens firmes dos dois lados é luta (2 × o menor dos dois
+    /// lados, lutando no meio da célula); a potência de cada uma cai com o quadrado da distância.
+    fn montar_ruido(&mut self) {
+        self.luta.clear();
+        for gy in 0..self.alt {
+            for gx in 0..self.larg {
+                let c = &self.celulas[gy * self.larg + gx];
+                let n = c[0].em_pe.min(c[1].em_pe) * 2;
+                if n > 0 {
+                    let (cx, cy) = (self.x0 + (gx as f32 + 0.5) * CELULA_CAMPO, self.y0 + (gy as f32 + 0.5) * CELULA_CAMPO);
+                    self.luta.push((cx, cy, n as f32 * crate::sinal::LUTADOR_1M));
+                }
+            }
+        }
+        self.ruido.clear();
+        self.ruido.resize(self.larg * self.alt, crate::sinal::FUNDO);
+        if self.luta.is_empty() {
+            return;
+        }
+        for gy in 0..self.alt {
+            for gx in 0..self.larg {
+                let (cx, cy) = (self.x0 + (gx as f32 + 0.5) * CELULA_CAMPO, self.y0 + (gy as f32 + 0.5) * CELULA_CAMPO);
+                let mut r = crate::sinal::FUNDO;
+                for &(lx, ly, p) in &self.luta {
+                    let (dx, dy) = (lx - cx, ly - cy);
+                    r += crate::sinal::a_distancia(p, dx * dx + dy * dy);
+                }
+                self.ruido[gy * self.larg + gx] = r;
             }
         }
     }
@@ -237,6 +292,7 @@ impl Batalha {
                 mira_x: self.mira_x[i],
                 mira_y: self.mira_y[i],
                 recuo: self.recuo[i],
+                aprende: 0,
             };
         }
         let mut p = Pensamento {
@@ -250,6 +306,7 @@ impl Batalha {
             mira_x: 0.0,
             mira_y: 0.0,
             recuo: 0,
+            aprende: 0,
         };
         if self.postura[i] == CAIDO || self.condicao[i] != CONSCIENTE {
             p.fuga = 0;
@@ -276,6 +333,7 @@ impl Batalha {
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
         let mut frente_recua = false;
         let mut tem_frente = false;
+        let mut palavra = (0u16, 0.0f32);
         self.grade.vizinhos(xi, yi, 1, |j| {
             if j == i || self.lado[j] != self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
                 return;
@@ -283,6 +341,9 @@ impl Batalha {
             let (dx, dy) = self.rel(i, j);
             if dx * dx + dy * dy < RAIO_PERTO * RAIO_PERTO {
                 companheiros += 1;
+                if self.companhia[j] == self.companhia[i] && self.ordem_versao[j] > palavra.0 {
+                    palavra = (self.ordem_versao[j], dx * dx + dy * dy);
+                }
                 if self.fuga[j] != 0 {
                     fugindo += 1;
                 }
@@ -384,7 +445,12 @@ impl Batalha {
             + PESO_QUEDA * (meus.caidos as f32 / vistos)
             + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
             + PESO_RECUO * recuo
-            + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 };
+            + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 }
+            + if self.companhia[i] != u16::MAX && self.comandante(self.companhia[i] as usize).is_none() {
+                PESO_SEM_CHEFE
+            } else {
+                0.0
+            };
         let vitoria = deles.fugindo as f32 / deles.em_pe.max(1) as f32;
         let alvo_medo = (ameaca * (1.3 - f.coragem)
             - ALIVIO_AMIGO * amigos.min(3) as f32
@@ -400,6 +466,11 @@ impl Batalha {
             p.fuga = 1;
         } else if p.fuga != 0 && p.medo < FIM_FUGA * limiar && deles.em_pe == 0 {
             p.fuga = 0;
+        }
+
+        // 2c e 2d: ouvir a ordem e obedecer. Quem foge não ouve.
+        if p.fuga == 0 && self.companhia[i] != u16::MAX {
+            p.aprende = self.ouvir(i, palavra, p.medo > MEDO_PAUSA * limiar, f.disciplina);
         }
 
         if p.fuga != 0 {
@@ -486,5 +557,42 @@ impl Batalha {
             p.mira_y = my;
         }
         p
+    }
+}
+
+impl Batalha {
+    /// 2c: ouve o comandante (voz de comando) ou um vizinho da companhia (passar a palavra), se o sinal
+    /// fica acima do barulho. 2d: obedecer leva tempo (mais para quem tem pouca disciplina), e com medo
+    /// ninguém aceita uma ordem de avançar. Devolve a versão que passa a seguir (0 se nada muda).
+    fn ouvir(&self, i: usize, palavra: (u16, f32), com_medo: bool, disciplina: f32) -> u16 {
+        use crate::sinal::*;
+        let c = self.companhia[i] as usize;
+        let minha = self.ordem_versao[i];
+        let ruido = self.campo.ruido_em(self.x[i], self.y[i]);
+        let mut nova = minha;
+        if let Some(k) = self.comandante(c) {
+            let kv = self.ordem_versao[k];
+            if k != i && kv > nova {
+                let (dx, dy) = self.rel(k, i);
+                if a_distancia(VOZ_1M, dx * dx + dy * dy) >= LIMIAR_FALA * ruido {
+                    nova = kv;
+                }
+            }
+        }
+        if palavra.0 > nova && a_distancia(VOZ_VIZINHO_1M, palavra.1) >= LIMIAR_FALA * ruido && self.sorte(i, 7) < P_PASSA {
+            nova = palavra.0;
+        }
+        if nova <= minha {
+            return 0;
+        }
+        let comp = &self.companhias[c];
+        let (antes, depois) = (&comp.ordens[minha as usize], &comp.ordens[nova as usize]);
+        if com_medo && depois.v > antes.v + 0.05 {
+            return 0;
+        }
+        if self.sorte(i, 8) > 0.3 + 0.7 * disciplina {
+            return 0;
+        }
+        nova
     }
 }

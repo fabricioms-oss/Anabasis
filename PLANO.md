@@ -52,11 +52,11 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 
 ## Etapas seguintes
 2. Ordens que viajam pelo campo (trombeta, bandeira, mensageiro, voz).
-   - **2a. Cadeia de comando** (feita, ver `CLAUDE.md`): companhias de 10 filas com capitão (frente, ponta direita) e segundo (frente, ponta esquerda), que assume se o capitão cai ou foge (Políbio 6.24); sem os dois, a companhia segue a última ordem. Um general por lado, homem de verdade, parado 30 m atrás do centro.
+   - **2a. Cadeia de comando** (feita, ver `CLAUDE.md`): companhias de 10 filas com capitão (frente, ponta direita) e segundo (última fileira, ponta esquerda, como o optio), que assume se o capitão cai ou foge (Políbio 6.24); sem os dois, a companhia segue a última ordem. Um general por lado, homem de verdade, parado 30 m atrás do centro.
    - **2b. Ordens** (feita, ver `CLAUDE.md`): avançar, parar, recuar, girar a ala, alargar ou estreitar a frente, cerrar fileiras, perseguir ou não. Exige que cada homem saiba o seu lugar na formação (em relação ao capitão), não só uma velocidade.
-   - **2c. Viagem:** corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
-   - **2d. Obediência:** cumprir conforme disciplina, medo e confiança no capitão.
-   - **2e. Jogo:** escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
+   - **2c. Viagem** (feita, ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
+   - **2d. Obediência** (feita): cumprir conforme disciplina, medo e confiança no capitão.
+   - **2e. Jogo** (feita): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
    - **2f. Testes:** tempo de chegada por distância e meio, fração que cumpre, giro da ala por ordem (envolvimento), perseguição contida por ordem, custo.
 3. Companhia e a troca de degrau.
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.

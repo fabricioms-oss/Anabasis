@@ -258,6 +258,13 @@ struct App {
     quadro_i: usize,
     hud_em: Instant,
     inst: Vec<Inst>,
+    /// 2e: companhia escolhida (do lado azul, o do jogador), velocidade do tempo, onde o botão foi
+    /// apertado (para separar clique de arrasto), último retorno de ordem e avisos já mostrados.
+    selecionada: Option<usize>,
+    velocidade: u32,
+    apertou_em: (f32, f32),
+    retorno: String,
+    avisos_vistos: usize,
 }
 
 impl App {
@@ -285,7 +292,42 @@ impl App {
             quadro_i: 0,
             hud_em: Instant::now(),
             inst: Vec::with_capacity(HOMENS),
+            selecionada: None,
+            velocidade: 1,
+            apertou_em: (0.0, 0.0),
+            retorno: String::new(),
+            avisos_vistos: 0,
         }
+    }
+
+    /// Companhia azul cujo referencial está mais perto do ponto (até 20 m).
+    fn companhia_em(&self, p: [f32; 2]) -> Option<usize> {
+        let b = &self.batalha;
+        (0..b.companhias.len())
+            .filter(|&c| b.companhias[c].lado == 0)
+            .map(|c| {
+                let comp = &b.companhias[c];
+                let (dx, dy) = (comp.ox - p[0], comp.oy - p[1]);
+                (c, dx * dx + dy * dy)
+            })
+            .filter(|&(_, d2)| d2 < 400.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(c, _)| c)
+    }
+
+    /// Manda uma ordem à companhia escolhida, a partir da última que ela recebeu.
+    fn mandar(&mut self, mudar: impl FnOnce(&mut sim::comando::Ordem) -> &'static str) {
+        let Some(c) = self.selecionada else {
+            self.retorno = "escolha uma companhia azul com um clique".into();
+            return;
+        };
+        let mut o = *self.batalha.companhias[c].ultima();
+        o.giro = 0.0;
+        let nome = mudar(&mut o);
+        self.retorno = match self.batalha.ordenar(c, o) {
+            Ok(meio) => format!("companhia {}: {nome} (por {meio})", c + 1),
+            Err(e) => format!("companhia {}: {e}", c + 1),
+        };
     }
 
     fn tela(&self) -> (f32, f32) {
@@ -303,6 +345,8 @@ impl App {
 
     fn recomecar(&mut self) {
         self.batalha = sim::Batalha::nova(HOMENS, SEMENTE);
+        self.selecionada = None;
+        self.avisos_vistos = 0;
         self.tempo_sim = 0.0;
         self.tempo_real = 0.0;
         self.acumulado = 0.0;
@@ -326,8 +370,9 @@ impl App {
         }
         // Passo fixo: no máximo 2 passos por quadro; se a máquina não der conta, o tempo do jogo
         // anda mais devagar que o real, mas nunca para.
+        self.acumulado += dt * (self.velocidade as f32 - 1.0);
         let mut passos = 0;
-        while self.acumulado >= sim::DT && passos < 2 {
+        while self.acumulado >= sim::DT && passos < 2 * self.velocidade {
             let t = Instant::now();
             self.batalha.passo();
             let ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -352,11 +397,17 @@ impl App {
                     | ((b.fuga[i] != 0) as u32) << 5
                     | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6
                     | ((b.recuo[i] != 0) as u32) << 7
-                    | (b.posto[i] as u32) << 8,
+                    | (b.posto[i] as u32) << 8
+                    | ((self.selecionada.is_some() && b.companhia[i] as usize == self.selecionada.unwrap_or(0)) as u32) << 10,
                 carga: b.carga_peito[i],
                 medo: b.medo[i],
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
             });
+        }
+        // Mensageiros a caminho, desenhados como homens de posto 3.
+        for m in b.mensageiros.iter().filter(|m| m.estado == sim::sinal::Viagem::ACaminho) {
+            let lado = b.companhias[m.companhia as usize].lado as u32;
+            self.inst.push(Inst { pos: [m.x, m.y], dir: [0.0, 1.0], estado: lado | 3 << 8, carga: 0.0, medo: 0.0, sangue: 0.0 });
         }
         let (w, h) = self.tela();
         let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: self.modo, _p: [0, 0] };
@@ -379,11 +430,41 @@ impl App {
             let mut q = self.quadros.clone();
             q.sort_by(f32::total_cmp);
             let p95 = q.get(q.len() * 95 / 100).copied().unwrap_or(0.0) * 1000.0;
+            let b = &self.batalha;
+            let escolha = match self.selecionada {
+                Some(c) => {
+                    let comp = &b.companhias[c];
+                    let ultima = (comp.ordens.len() - 1) as u16;
+                    let homens: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] as usize == c && b.apto(i)).collect();
+                    let sabem = homens.iter().filter(|&&i| b.ordem_versao[i] >= ultima).count();
+                    let chefe = match b.comandante(c) {
+                        Some(k) if k == comp.capitao as usize => "capitão",
+                        Some(_) => "segundo",
+                        None => "sem comando",
+                    };
+                    format!("companhia {}: {chefe}, {} firmes, {sabem} sabem a última ordem", c + 1, homens.len())
+                }
+                None => "nenhuma companhia escolhida".into(),
+            };
+            let aviso = b.avisos.last().cloned().unwrap_or_default();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                for a in &b.avisos[self.avisos_vistos.min(b.avisos.len())..] {
+                    println!("{a}");
+                }
+            }
+            self.avisos_vistos = b.avisos.len();
+            let titulo = format!(
+                "Anabasis · {:.0} s · {}× · {escolha} · {} · {aviso}",
+                self.tempo_sim, self.velocidade, self.retorno
+            );
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo} · companhias sem comando {sem_comando} de {companhias}\n\
                  {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
-                 roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar",
+                 roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar\n\
+                 você é o general azul · clique: escolher companhia · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não · T tempo 1×/2×/4×\n\
+                 {escolha} · {} · {}",
                 self.tempo_sim,
                 self.tempo_real,
                 self.batalha.homens(),
@@ -397,24 +478,34 @@ impl App {
                     2 => "medo",
                     _ => "sangue perdido",
                 },
+                self.retorno,
+                b.avisos.join(" · "),
             );
-            mostrar(self.janela.as_deref(), &texto);
+            mostrar(self.janela.as_deref(), &texto, &titulo);
         }
     }
 }
 
 /// Escreve o painel: na página, no quadro de texto; no Windows, no título da janela.
-fn mostrar(janela: Option<&Window>, texto: &str) {
+/// Comandos, impressos no console do Windows ao abrir.
+pub const AJUDA: &str = "Anabasis: você é o general azul. Clique numa companhia azul para escolhê-la (fica verde).\n\
+1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° para a esquerda/direita · 6/7 alargar/estreitar a frente\n\
+8 espaço entre homens (denso, cerrado, aberto) · 9 perseguir sim/não · T tempo 1×/2×/4×\n\
+Ordem simples vai por corneta; ordem de forma vai por mensageiro (ponto amarelo). No barulho da luta, ninguém ouve.\n\
+Roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar. Os avisos das ordens aparecem aqui.";
+
+fn mostrar(janela: Option<&Window>, texto: &str, titulo: &str) {
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = janela;
+        let _ = (janela, titulo);
         if let Some(e) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("hud")) {
             e.set_text_content(Some(texto));
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(j) = janela {
-        j.set_title(&texto.lines().take(3).collect::<Vec<_>>().join(" | "));
+        let _ = texto;
+        j.set_title(titulo);
     }
 }
 
@@ -470,7 +561,7 @@ impl ApplicationHandler<()> for App {
                     "Não deu para abrir a placa de vídeo: {e}\nNo navegador, use Chrome ou Edge atualizados (WebGPU)."
                 );
                 eprintln!("{texto}");
-                mostrar(self.janela.as_deref(), &texto);
+                mostrar(self.janela.as_deref(), &texto, "Anabasis: sem placa de vídeo");
             }
         }
     }
@@ -498,6 +589,19 @@ impl ApplicationHandler<()> for App {
             }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 self.arrastando = state == ElementState::Pressed;
+                if state == ElementState::Pressed {
+                    self.apertou_em = self.cursor;
+                } else {
+                    let (dx, dy) = (self.cursor.0 - self.apertou_em.0, self.cursor.1 - self.apertou_em.1);
+                    if dx * dx + dy * dy < 25.0 {
+                        let p = self.no_campo(self.cursor.0, self.cursor.1);
+                        self.selecionada = self.companhia_em(p);
+                        self.retorno = match self.selecionada {
+                            Some(c) => format!("companhia {} escolhida", c + 1),
+                            None => "nenhuma companhia azul aqui".into(),
+                        };
+                    }
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let linhas = match delta {
@@ -517,6 +621,50 @@ impl ApplicationHandler<()> for App {
                         "p" | "P" => self.modo = if self.modo == 1 { 0 } else { 1 },
                         "m" | "M" => self.modo = if self.modo == 2 { 0 } else { 2 },
                         "s" | "S" => self.modo = if self.modo == 3 { 0 } else { 3 },
+                        "1" => self.mandar(|o| {
+                            (o.v, o.esforco, o.empurra) = (1.3, 0.6, true);
+                            "avançar"
+                        }),
+                        "2" => self.mandar(|o| {
+                            (o.v, o.empurra) = (0.0, false);
+                            "parar"
+                        }),
+                        "3" => self.mandar(|o| {
+                            (o.v, o.empurra) = (-0.5, false);
+                            "recuar"
+                        }),
+                        "4" => self.mandar(|o| {
+                            (o.giro, o.empurra) = (std::f32::consts::FRAC_PI_4, false);
+                            "girar a ala para a esquerda"
+                        }),
+                        "5" => self.mandar(|o| {
+                            (o.giro, o.empurra) = (-std::f32::consts::FRAC_PI_4, false);
+                            "girar a ala para a direita"
+                        }),
+                        "6" => self.mandar(|o| {
+                            o.filas += 4;
+                            "alargar a frente"
+                        }),
+                        "7" => self.mandar(|o| {
+                            o.filas = o.filas.saturating_sub(4).max(4);
+                            "estreitar a frente"
+                        }),
+                        "8" => self.mandar(|o| {
+                            o.espaco = if o.espaco > 1.0 {
+                                sim::comando::ESPACO_DENSO
+                            } else if o.espaco > 0.6 {
+                                sim::comando::ESPACO_CERRADO
+                            } else {
+                                sim::comando::ESPACO_ABERTO
+                            };
+                            "mudar o espaço entre homens"
+                        }),
+                        "9" => self.mandar(|o| {
+                            o.persegue = !o.persegue;
+                            if o.persegue { "perseguir" } else { "não perseguir" }
+                        }),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        "t" | "T" => self.velocidade = if self.velocidade >= 4 { 1 } else { self.velocidade * 2 },
                         _ => {}
                     }
                 }
