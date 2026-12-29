@@ -96,6 +96,14 @@ pub const DOR_PAUSA: f32 = 0.5;
 pub const V_RECUO: f32 = 0.8;
 pub const FOLGA_PAUSA: f32 = 1.0;
 
+// Perseguição. Em Mantineia (418 a.C.) os espartanos lutam longa e teimosamente até pôr o inimigo em
+// fuga, mas depois perseguem pouco tempo e pouca distância; parte dos vencidos morre pisoteada ao
+// tentar escapar antes de ser cercada (Tucídides 5.72–5.73). Aqui ninguém persegue por regra do
+// cenário: quem está calmo e descansado corre atrás do inimigo em fuga que está a até 3 m; quanto
+// menor a disciplina, mais rápido sai da fileira. Inimigo de costas não freia nem assusta.
+/// Alívio do medo quando todos os inimigos à vista fogem (proporcional à fração). Estimativa.
+pub const ALIVIO_VITORIA: f32 = 0.3;
+
 /// Raio dos vizinhos imediatos.
 pub const RAIO_PERTO: f32 = 1.5;
 /// Lado da célula do resumo do campo.
@@ -297,6 +305,7 @@ impl Batalha {
         let mut dist_inimigo = f32::MAX;
         let alcance = crate::combate::alcance(self.fichas[i].equipamento.lanca_m);
         let mut mira: Option<(f32, f32, f32)> = None;
+        let mut perseguido: Option<(f32, f32, f32)> = None;
         if deles.em_pe > 0 {
             let (fxi, fyi) = (self.fx[i], self.fy[i]);
             self.grade.vizinhos(xi, yi, 3, |j| {
@@ -305,7 +314,11 @@ impl Batalha {
                 }
                 let (dx, dy) = self.rel(j, i);
                 let d = (dx * dx + dy * dy).sqrt();
-                if dx * ux + dy * uy > 0.0 {
+                if self.fuga[j] != 0 {
+                    if d > 1e-3 && perseguido.is_none_or(|(_, _, m)| d < m) {
+                        perseguido = Some((dx / d, dy / d, d));
+                    }
+                } else if dx * ux + dy * uy > 0.0 {
                     dist_inimigo = dist_inimigo.min(d);
                 }
                 if d > 1e-3 && d < alcance + 0.3 && (dx * fxi + dy * fyi) / d > crate::combate::COS_MIRA && mira.is_none_or(|(_, _, m)| d < m) {
@@ -339,7 +352,11 @@ impl Batalha {
             + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
             + PESO_RECUO * recuo
             + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 };
-        let alvo_medo = (ameaca * (1.3 - f.coragem) - ALIVIO_AMIGO * amigos.min(3) as f32 - ALIVIO_RAIVA * self.raiva[i])
+        let vitoria = deles.fugindo as f32 / deles.em_pe.max(1) as f32;
+        let alvo_medo = (ameaca * (1.3 - f.coragem)
+            - ALIVIO_AMIGO * amigos.min(3) as f32
+            - ALIVIO_RAIVA * self.raiva[i]
+            - ALIVIO_VITORIA * vitoria)
             .clamp(0.0, 1.0);
         let tau = if alvo_medo > p.medo { MEDO_SOBE_S } else { MEDO_DESCE_S };
         p.medo += (alvo_medo - p.medo) * (DT_PENSAR / tau).min(1.0);
@@ -394,16 +411,25 @@ impl Batalha {
             return p;
         }
 
-        // Segue a ordem: freia perto do inimigo e pisa com cuidado perto de caídos.
-        let mut v = v_ordem;
-        if dist_inimigo < DIST_FREIO {
-            v = v.min(V_CONTATO + (v_ordem - V_CONTATO).max(0.0) * (dist_inimigo / DIST_FREIO));
-        }
+        // Persegue o inimigo em fuga mais perto, se nenhum inimigo firme está logo à frente.
+        // Senão segue a ordem e freia perto do inimigo. Pisa com cuidado perto de caídos.
+        let (dir, mut v) = match perseguido {
+            Some((px, py, _)) if !precisa && dist_inimigo >= DIST_FREIO => {
+                ((px, py), v_ordem + (V_CORRIDA - v_ordem).max(0.0) * (1.0 - f.disciplina))
+            }
+            _ => {
+                let mut v = v_ordem;
+                if dist_inimigo < DIST_FREIO {
+                    v = v.min(V_CONTATO + (v_ordem - V_CONTATO).max(0.0) * (dist_inimigo / DIST_FREIO));
+                }
+                ((ux, uy), v)
+            }
+        };
         if caido_perto {
             v = v.min(V_CUIDADO);
         }
-        p.alvo_vx = ux * v;
-        p.alvo_vy = uy * v;
+        p.alvo_vx = dir.0 * v;
+        p.alvo_vy = dir.1 * v;
         p.esforco = (self.ordem_esforco[i] * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
             .clamp(0.0, 1.0);
         p.empurra = self.ordem_empurra[i];
