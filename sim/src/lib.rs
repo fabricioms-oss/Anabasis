@@ -1366,6 +1366,44 @@ mod testes {
         assert_eq!((lidos, b.avisos.len()), (100, sinal::AVISOS_GUARDADOS));
     }
 
+    /// Capitão e segundo mortos: o corneteiro ouve o general e repete o toque para a companhia.
+    #[test]
+    fn corneteiro_repete_o_toque() {
+        let mut b = Batalha::frente(20, 12, 20, 12, 4);
+        parar_todos(&mut b);
+        for k in [b.companhias[0].capitao, b.companhias[0].segundo, b.companhias[0].estandarte] {
+            b.condicao[k as usize] = MORTO;
+        }
+        b.companhias[0].estandarte = comando::NENHUM;
+        let mut o = b.companhias[0].mandada;
+        o.v = 0.3;
+        b.ordenar(0, o).expect("general");
+        let v = b.companhias[0].ordens.len() as u16;
+        rodar_s(&mut b, 2.0);
+        assert!(sabem(&b, 0, v) > 0.8, "só {:.0}% sabem", 100.0 * sabem(&b, 0, v));
+        assert!(sabem(&b, 1, v) == 0.0, "vazou para a vizinha");
+    }
+
+    /// O estandarte ensina com os olhos, e passa de mão quando quem o leva morre.
+    #[test]
+    fn estandarte_ensina_e_passa_de_mao() {
+        let mut b = Batalha::frente(20, 12, 20, 12, 4);
+        parar_todos(&mut b);
+        let antigo = b.companhias[0].estandarte as usize;
+        for k in [b.companhias[0].capitao, b.companhias[0].segundo, b.companhias[0].corneteiro, antigo as u32] {
+            b.condicao[k as usize] = MORTO;
+        }
+        rodar_s(&mut b, 0.1);
+        let novo = b.companhias[0].estandarte as usize;
+        assert!(novo != antigo && b.apto(novo) && b.companhia[novo] == 0);
+        let mut o = *b.companhias[0].ultima();
+        o.persegue = false;
+        let v = b.nova_ordem(0, o);
+        b.ordem_versao[novo] = v;
+        rodar_s(&mut b, 4.0);
+        assert!(sabem(&b, 0, v) > 0.8, "só {:.0}% sabem", 100.0 * sabem(&b, 0, v));
+    }
+
     #[test]
     fn mensageiro_leva_ordem_de_forma() {
         let mut b = Batalha::frente(20, 5, 20, 5, 4);

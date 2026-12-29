@@ -41,6 +41,14 @@ pub const RISCO_MENSAGEIRO: f32 = 0.5;
 pub const P_PASSA: f32 = 0.3;
 /// O mensageiro conta a ordem a quem está a até isto dele, m.
 pub const ALCANCE_MENSAGEIRO: f32 = 4.0;
+/// Quanto dura o toque do corneteiro da companhia, s. Estimativa.
+pub const DURA_TOQUE: f32 = 3.0;
+/// De que distância os homens da companhia seguem o estandarte com os olhos, m, e a chance de olhar
+/// a cada pensamento (0,1 s). Estimativas. O estandarte fica acima das cabeças.
+pub const VE_ESTANDARTE: f32 = 40.0;
+pub const P_OLHA: f32 = 0.2;
+/// De que distância alguém pega o estandarte de quem caiu ou fugiu, m. Estimativa.
+pub const PEGA_ESTANDARTE: f32 = 2.0;
 /// Avisos guardados para o jogador.
 pub const AVISOS_GUARDADOS: usize = 64;
 
@@ -181,25 +189,61 @@ impl Batalha {
         }
     }
 
+    /// Dentro de cada companhia: o corneteiro que aprende uma ordem toca para os outros; o estandarte
+    /// de quem não pode mais levá-lo passa para o companheiro firme mais perto, ou se perde.
+    fn sinais_da_companhia(&mut self) {
+        let agora = self.tempo();
+        for c in 0..self.companhias.len() {
+            let k = self.companhias[c].corneteiro;
+            if k != NENHUM && self.apto(k as usize) && self.ordem_versao[k as usize] > self.companhias[c].toque_versao {
+                self.companhias[c].toque_versao = self.ordem_versao[k as usize];
+                self.companhias[c].toque_ate = agora + DURA_TOQUE;
+            }
+            let e = self.companhias[c].estandarte;
+            if e != NENHUM && !self.apto(e as usize) {
+                let novo = (0..self.homens())
+                    .filter(|&i| self.companhia[i] as usize == c && self.apto(i) && self.posto[i] == crate::comando::SOLDADO)
+                    .filter(|&i| i as u32 != self.companhias[c].corneteiro)
+                    .map(|i| {
+                        let (dx, dy) = self.rel(e as usize, i);
+                        (i, dx * dx + dy * dy)
+                    })
+                    .filter(|&(_, d2)| d2 < PEGA_ESTANDARTE * PEGA_ESTANDARTE)
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                self.companhias[c].estandarte = novo.map_or(NENHUM, |(i, _)| i as u32);
+                if novo.is_none() && self.companhias[c].lado == 0 {
+                    self.avisar(format!("companhia {}: perdeu o estandarte", c + 1));
+                }
+            }
+        }
+    }
+
     /// Toques que chegam e mensageiros que correm, uma vez por passo (depois do resumo do campo).
     pub(crate) fn sinais_passo(&mut self) {
+        self.sinais_da_companhia();
         let agora = self.tempo();
         let mut toques = std::mem::take(&mut self.toques);
         toques.retain(|t| {
             if t.chega > agora {
                 return true;
             }
-            // Qualquer um dos dois oficiais que ouvir o toque passa a saber a ordem.
+            // O capitão, o segundo e o corneteiro da companhia esperam o toque; quem ouve fica sabendo.
             let c = t.companhia as usize;
             let comp = &self.companhias[c];
             let mut ouviram = Vec::new();
-            for k in [comp.capitao, comp.segundo].into_iter().filter(|&k| k != NENHUM).map(|k| k as usize) {
+            let mut quem = Vec::new();
+            for (nome, k) in [("capitão", comp.capitao), ("segundo", comp.segundo), ("corneteiro", comp.corneteiro)] {
+                if k == NENHUM {
+                    continue;
+                }
+                let k = k as usize;
                 if !self.apto(k) {
                     continue;
                 }
                 let (dx, dy) = (self.x[k] - t.de_x, self.y[k] - t.de_y);
                 if a_distancia(CORNETA_1M, dx * dx + dy * dy) >= LIMIAR_TOQUE * self.campo.ruido_em(self.x[k], self.y[k]) {
                     ouviram.push(k);
+                    quem.push(nome);
                 }
             }
             if !ouviram.is_empty() {
@@ -208,10 +252,9 @@ impl Batalha {
                     self.ordem_versao[k] = v;
                 }
             }
-            let texto = match ouviram.len() {
-                0 => "corneta não ouvida pelos oficiais (barulho ou sem oficial)",
-                1 => "um oficial ouviu a corneta",
-                _ => "os dois oficiais ouviram a corneta",
+            let texto = match quem.is_empty() {
+                true => "ninguém ouviu a corneta (barulho, ou quem devia ouvir caiu)".to_string(),
+                false => format!("corneta ouvida por {}", quem.join(", ")),
             };
             self.avisar(format!("companhia {}: {texto}", c + 1));
             false

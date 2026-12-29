@@ -54,9 +54,9 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 2. Ordens que viajam pelo campo (trombeta, bandeira, mensageiro, voz).
    - **2a. Cadeia de comando** (feita, ver `CLAUDE.md`): companhias de 10 filas com capitão (frente, ponta direita) e segundo (última fileira, ponta esquerda, como o optio), que assume se o capitão cai ou foge (Políbio 6.24); sem os dois, a companhia segue a última ordem. Um general por lado, homem de verdade, parado 30 m atrás do centro.
    - **2b. Ordens** (feita, ver `CLAUDE.md`): avançar, parar, recuar, girar a ala, alargar ou estreitar a frente, cerrar fileiras, perseguir ou não. Exige que cada homem saiba o seu lugar na formação (em relação ao capitão), não só uma velocidade.
-   - **2c. Viagem** (feita em parte: corneta, mensageiro e voz; falta a bandeira e o mensageiro desviar da luta; ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
+   - **2c. Viagem** (feita: corneta, mensageiro, voz, corneteiro e estandarte por companhia; faltam a poeira e o mensageiro desviar da luta; ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
    - **2d. Obediência** (feita com disciplina e medo; falta a confiança): cumprir conforme disciplina, medo e confiança no capitão.
-   - **2e. Jogo** (código pronto, nunca visto rodando nem jogado): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
+   - **2e. Jogo** (código pronto e visto rodando com placa emulada; falta o Fabricio jogar): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
    - **2f. Testes** (feita, ver `CLAUDE.md`): tempo de chegada por distância e meio, fração que cumpre, giro da ala por ordem (envolvimento), perseguição contida por ordem, custo.
 3. Companhia e a troca de degrau.
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.
@@ -66,20 +66,20 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
 
 **Etapa 1**
-1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta e repetir `bancada.exe --luta` com tudo fechado. O título da janela do Windows deixou de mostrar quadros por segundo e p95 na 2e (só a página mostra): sem devolver isso (item 5), a primeira medida não dá para fazer.
+1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta (aparece no painel da janela) e repetir `bancada.exe --luta` com tudo fechado.
 2. 1f: exércitos iguais ≈ 50/50. A bateria neutra depois da 2d quebra nas 8 sementes, mas o registro não diz quantas cada lado venceu.
 3. 1b: segunda fonte para velocidade × densidade (só Weidmann foi comparado; falta a turbulência de multidão de Helbing) e registro da densidade máxima.
 4. Número de soldados ajustável para PCs mais fracos (instruções do projeto): hoje são 20 mil fixos no jogo.
 
 **Etapa 2**
-5. 2e: Fabricio jogar e apontar o que está errado. No Windows, o painel é só o título da janela e o console: falta texto na tela, com quadros por segundo e p95.
-6. 2c: ordem a tropa em luta não chega (medido na 2f). Falta corneteiro e porta-estandarte por companhia, com a bandeira vista em linha de visada, que faz parte das ordens decididas.
+5. 2e: Fabricio jogar e apontar o que está errado.
+6. 2b: girar uma companhia encaixada na linha a desmancha, e na luta os homens se empilham em filas indianas com vãos entre elas. Vistos na janela; falta investigar.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
 9. 2a: general vermelho que comande; hoje só vale a ordem inicial.
 10. 2d: confiança no capitão e no general (vem da 1c) e o grito na percepção.
 11. 2c: mensageiro com corpo e que desvie da luta; elmo atrapalhando ouvir.
-12. 2f: repetir `--ordens`, medido antes da mudança das ordens em sequência.
+12. 2c: poeira escondendo o estandarte; perder o estandarte abalar a companhia. 2f: giro de ala por ordem com mais sementes (com 2, uma vitória e uma derrota).
 13. 2e: tempo 4× na luta longa não medido. Estimativa pelas medidas de 4 núcleos: não acompanha (4 passos de 12 a 14 ms em 33 ms, antes do corte de custo dos caídos).
 
 **Etapa 3**

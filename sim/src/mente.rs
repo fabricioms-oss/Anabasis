@@ -470,7 +470,7 @@ impl Batalha {
 
         // 2c e 2d: ouvir a ordem e obedecer. Quem foge não ouve.
         if p.fuga == 0 && self.companhia[i] != u16::MAX {
-            p.aprende = self.ouvir(i, palavra, p.medo > MEDO_PAUSA * limiar, f.disciplina);
+            p.aprende = self.ouvir(i, palavra, dist_inimigo >= DIST_FREIO, p.medo > MEDO_PAUSA * limiar, f.disciplina);
         }
 
         if p.fuga != 0 {
@@ -564,7 +564,7 @@ impl Batalha {
     /// 2c: ouve o comandante (voz de comando) ou um vizinho da companhia (passar a palavra), se o sinal
     /// fica acima do barulho. 2d: obedecer leva tempo (mais para quem tem pouca disciplina), e com medo
     /// ninguém aceita uma ordem de avançar. Devolve a versão que passa a seguir (0 se nada muda).
-    fn ouvir(&self, i: usize, palavra: (u16, f32), com_medo: bool, disciplina: f32) -> u16 {
+    fn ouvir(&self, i: usize, palavra: (u16, f32), livre: bool, com_medo: bool, disciplina: f32) -> u16 {
         use crate::sinal::*;
         let c = self.companhia[i] as usize;
         let minha = self.ordem_versao[i];
@@ -576,6 +576,33 @@ impl Batalha {
                 let (dx, dy) = self.rel(k, i);
                 if a_distancia(VOZ_1M, dx * dx + dy * dy) >= LIMIAR_FALA * ruido {
                     nova = kv;
+                }
+            }
+        }
+        let comp = &self.companhias[c];
+        // O corneteiro da companhia repete o toque: só diz ordem de movimento, não a forma.
+        if comp.toque_versao > nova && comp.corneteiro != crate::comando::NENHUM && self.tempo() < comp.toque_ate {
+            let (antes, tocada) = (&comp.ordens[minha as usize], &comp.ordens[comp.toque_versao as usize]);
+            let (dx, dy) = self.rel(comp.corneteiro as usize, i);
+            if antes.filas == tocada.filas
+                && antes.espaco == tocada.espaco
+                && a_distancia(CORNETA_1M, dx * dx + dy * dy) >= LIMIAR_TOQUE * ruido
+            {
+                nova = comp.toque_versao;
+            }
+        }
+        // O estandarte não depende do barulho, só dos olhos: quem tem inimigo perto só vê o que está
+        // à frente; os outros olham em volta.
+        if comp.estandarte != crate::comando::NENHUM {
+            let e = comp.estandarte as usize;
+            let ev = self.ordem_versao[e];
+            if ev > nova && e != i {
+                let (dx, dy) = self.rel(e, i);
+                if dx * dx + dy * dy < VE_ESTANDARTE * VE_ESTANDARTE
+                    && (livre || dx * self.fx[i] + dy * self.fy[i] > 0.0)
+                    && self.sorte(i, 9) < P_OLHA
+                {
+                    nova = ev;
                 }
             }
         }

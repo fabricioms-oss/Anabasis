@@ -43,7 +43,10 @@ fn vs(
         meia = vec2<f32>(0.95, 0.25);
     }
     // General e mensageiro são pontos maiores de longe, para se achar na tela.
-    let menor = select(0.75, 3.0, ((estado >> 8u) & 3u) >= 2u);
+    var menor = select(0.75, 3.0, ((estado >> 8u) & 3u) >= 2u);
+    if (((estado >> 11u) & 1u) == 1u) {
+        menor = 2.5;
+    }
     let m = max(meia, vec2<f32>(menor / cam.escala));
     // x local: para a frente (ou dos pés à cabeça); y local: para a direita.
     let local = c * m;
@@ -102,7 +105,10 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     if (escolhida) {
         cor = mix(cor, vec3<f32>(0.3, 1.0, 0.45), 0.45);
     }
-    if (posto == 1u) {
+    if (((i.estado >> 11u) & 1u) == 1u) {
+        cor = select(vec3<f32>(0.02, 0.05, 0.35), vec3<f32>(0.30, 0.0, 0.03), lado == 1u);
+    }
+    if (posto == 1u || ((i.estado >> 12u) & 1u) == 1u) {
         cor = mix(cor, vec3<f32>(1.0, 1.0, 1.0), 0.55);
     } else if (posto == 2u) {
         cor = mix(cor, vec3<f32>(1.0, 1.0, 1.0), 0.85);

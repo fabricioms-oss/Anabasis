@@ -34,7 +34,8 @@ struct Inst {
     pos: [f32; 2],
     dir: [f32; 2],
     /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando,
-    /// bits 8-9 posto (0 soldado, 1 capitão ou segundo, 2 general).
+    /// bits 8-9 posto (0 soldado, 1 capitão ou segundo, 2 general, 3 mensageiro), bit 10 companhia
+    /// escolhida, bit 11 estandarte, bit 12 corneteiro.
     estado: u32,
     carga: f32,
     medo: f32,
@@ -275,6 +276,7 @@ struct App {
     avisos_vistos: usize,
     /// Painel desenhado na janela (só no Windows) e se a ajuda está aberta (H).
     letras: Vec<texto::Letra>,
+    marca: Vec<u8>,
     ajuda: bool,
 }
 
@@ -309,6 +311,7 @@ impl App {
             retorno: String::new(),
             avisos_vistos: 0,
             letras: Vec::new(),
+            marca: Vec::new(),
             ajuda: true,
         }
     }
@@ -384,6 +387,17 @@ impl App {
 
         let b = &self.batalha;
         self.inst.clear();
+        // Bit 11: leva o estandarte; bit 12: corneteiro.
+        self.marca.clear();
+        self.marca.resize(b.homens(), 0);
+        for comp in &b.companhias {
+            for (k, bit) in [(comp.estandarte, 1), (comp.corneteiro, 2)] {
+                if k != sim::comando::NENHUM {
+                    self.marca[k as usize] = bit;
+                }
+            }
+        }
+        let marca = &self.marca;
         for i in 0..b.homens() {
             self.inst.push(Inst {
                 pos: [b.x[i], b.y[i]],
@@ -395,11 +409,16 @@ impl App {
                     | (b.ferida[i].iter().any(|&g| g > 0.0) as u32) << 6
                     | ((b.recuo[i] != 0) as u32) << 7
                     | (b.posto[i] as u32) << 8
+                    | (marca[i] as u32) << 11
                     | ((self.selecionada.is_some() && b.companhia[i] as usize == self.selecionada.unwrap_or(0)) as u32) << 10,
                 carga: b.carga_peito[i],
                 medo: b.medo[i],
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
             });
+        }
+        // Estandartes por cima, para se verem de longe.
+        for comp in b.companhias.iter().filter(|c| c.estandarte != sim::comando::NENHUM) {
+            self.inst.push(self.inst[comp.estandarte as usize]);
         }
         // Mensageiros a caminho, desenhados como homens de posto 3.
         for m in b.mensageiros.iter().filter(|m| m.estado == sim::sinal::Viagem::ACaminho) {
@@ -530,7 +549,7 @@ const MODOS: [&str; 4] = [
 
 /// Comandos mostrados na janela do Windows (H abre e fecha). Só letras do Latin-1.
 #[cfg(not(target_arch = "wasm32"))]
-const COMANDOS: [&str; 15] = [
+const COMANDOS: [&str; 16] = [
     "Você é o general azul. Clique numa companhia.",
     "",
     "1  avançar            2  parar",
@@ -541,6 +560,7 @@ const COMANDOS: [&str; 15] = [
     "",
     "1, 2, 3 e 9 vão por corneta.",
     "4 a 8 vão por mensageiro (ponto amarelo).",
+    "Quadrado escuro na tropa: estandarte.",
     "",
     "T  tempo 1×, 2×, 4×   R  recomeçar",
     "P  pressão  M  medo  S  sangue",

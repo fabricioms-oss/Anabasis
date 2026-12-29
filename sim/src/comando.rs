@@ -43,6 +43,8 @@ pub const ESPACO_CERRADO: f32 = 0.45;
 /// Correção para o lugar: ganho (1/s) e velocidade máxima da correção (m/s). Estimativas.
 pub const K_LUGAR: f32 = 0.5;
 pub const V_AJUSTE: f32 = 0.6;
+/// Fileira do estandarte (a contar de 0), com lutadores à frente dele. Estimativa.
+pub const FILEIRA_ESTANDARTE: usize = 5;
 /// Velocidade da ponta de fora num giro de ala, m/s. Estimativa (passo de marcha).
 pub const V_GIRO: f32 = 1.0;
 
@@ -67,6 +69,13 @@ pub struct Companhia {
     pub lado: u8,
     pub capitao: u32,
     pub segundo: u32,
+    /// Quem leva o estandarte (algumas fileiras atrás da frente, no meio) e o corneteiro (última
+    /// fileira, no meio, perto do segundo). `NENHUM`: perdido.
+    pub estandarte: u32,
+    pub corneteiro: u32,
+    /// A última ordem que o corneteiro tocou para a companhia, e até quando o toque dura, s.
+    pub toque_versao: u16,
+    pub toque_ate: f32,
     /// Todas as ordens recebidas; a primeira é a de formação, a última é a mais nova.
     pub ordens: Vec<Ordem>,
     /// O que o general já mandou, tenha chegado ou não: a próxima ordem dele parte daqui.
@@ -294,6 +303,11 @@ impl Batalha {
             if tem_segundo {
                 self.posto[seg] = OFICIAL;
             }
+            // O homem do meio de uma fileira, se existe e não é oficial.
+            let no_meio = |f: usize| {
+                let k = base + f * largura + col0 + filas / 2;
+                if k < base + n && self.posto[k] == SOLDADO { k as u32 } else { NENHUM }
+            };
             let v = self.ordem_vx[i] * fx + self.ordem_vy[i] * fy;
             let ordem = Ordem {
                 v,
@@ -309,6 +323,10 @@ impl Batalha {
                 lado,
                 capitao: i as u32,
                 segundo: if tem_segundo { seg as u32 } else { NENHUM },
+                estandarte: no_meio(FILEIRA_ESTANDARTE.min(fundo / 2)),
+                corneteiro: no_meio(fundo - 1),
+                toque_versao: 0,
+                toque_ate: 0.0,
                 ordens: vec![ordem],
                 mandada: ordem,
                 mandadas: 0,
