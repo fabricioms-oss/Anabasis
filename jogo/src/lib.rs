@@ -705,7 +705,7 @@ impl ApplicationHandler<()> for App {
                         "m" | "M" => self.modo = if self.modo == 2 { 0 } else { 2 },
                         "s" | "S" => self.modo = if self.modo == 3 { 0 } else { 3 },
                         "1" => self.mandar(|o| {
-                            (o.v, o.esforco, o.empurra) = (1.3, 0.6, true);
+                            (o.v, o.esforco, o.empurra) = (1.3, 0.6, false);
                             "avançar"
                         }),
                         "2" => self.mandar(|o| {

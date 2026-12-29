@@ -68,6 +68,10 @@ pub const ALIVIO_AMIGO: f32 = 0.12;
 pub const PESO_DOR: f32 = 0.5;
 pub const ALIVIO_RAIVA: f32 = 0.3;
 
+/// Quanto a coragem (0 a 1) encurta a distância em que o homem para para lutar, em fração do alcance da
+/// lança. Estimativa.
+pub const PERTO_CORAGEM: f32 = 0.4;
+
 /// Medo acima do qual o homem foge: 0,45 com disciplina 0 até 0,9 com disciplina 1. Estimativa.
 pub fn limiar_fuga(disciplina: f32) -> f32 {
     0.45 + 0.45 * disciplina
@@ -333,6 +337,9 @@ impl Batalha {
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
         let mut frente_recua = false;
         let mut tem_frente = false;
+        // Quanto o companheiro da frente deixa andar: velocidade dele mais a folga até a distância da ordem.
+        let espaco = da_companhia.as_ref().map_or(crate::comando::ESPACO_DENSO, |o| o.espaco);
+        let mut teto_fila = f32::MAX;
         let mut palavra = (0u16, 0.0f32);
         self.grade.vizinhos(xi, yi, 1, |j| {
             if j == i || self.lado[j] != self.lado[i] || self.postura[j] != EM_PE || self.condicao[j] != CONSCIENTE {
@@ -352,6 +359,8 @@ impl Batalha {
                 let lateral = (dx * uy - dy * ux).abs();
                 if adiante > 0.0 && lateral < self.ombro[i] + self.raio[i] + self.ombro[j] + self.raio[j] {
                     tem_frente = true;
+                    let vj = self.vx[j] * ux + self.vy[j] * uy;
+                    teto_fila = teto_fila.min(vj.max(0.0) + (adiante - espaco) / crate::corpo::INTERVALO_T);
                     frente_recua |= self.recuo[j] != 0;
                 }
             }
@@ -547,6 +556,20 @@ impl Batalha {
         if !persegue_agora && dist_frente >= DIST_FREIO {
             p.alvo_vx += correcao.0;
             p.alvo_vy += correcao.1;
+        }
+        // Sem ordem de empurrar em massa, cada um guarda a distância da formação até o da frente (avança
+        // quando abre lugar) e para à distância de lutar com a lança, mais perto quanto mais coragem.
+        if !empurra_ordem && !persegue_agora {
+            let mut teto = teto_fila;
+            if dist_frente < DIST_FREIO {
+                teto = teto.min((dist_frente - alcance * (1.0 - PERTO_CORAGEM * f.coragem)) / crate::corpo::INTERVALO_T);
+            }
+            let ao_longo = p.alvo_vx * ux + p.alvo_vy * uy;
+            let teto = teto.max(0.0);
+            if ao_longo > teto {
+                p.alvo_vx -= ux * (ao_longo - teto);
+                p.alvo_vy -= uy * (ao_longo - teto);
+            }
         }
         p.esforco = (esforco_ordem * (0.6 + 0.4 * f.coragem) * (1.0 - 0.8 * p.medo) * (1.0 - 0.6 * self.cansaco[i]))
             .clamp(0.0, 1.0);

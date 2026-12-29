@@ -258,6 +258,7 @@ impl Batalha {
             esforco: o.esforco,
             empurra: o.empurra,
             persegue: o.persegue,
+            espaco: o.espaco,
             correcao: (cx, cy),
         })
     }
@@ -366,5 +367,6 @@ pub(crate) struct OrdemDoHomem {
     pub esforco: f32,
     pub empurra: bool,
     pub persegue: bool,
+    pub espaco: f32,
     pub correcao: (f32, f32),
 }

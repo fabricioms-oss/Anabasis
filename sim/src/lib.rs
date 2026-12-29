@@ -278,7 +278,7 @@ impl Batalha {
     }
 
     /// Dois blocos iguais frente a frente, 20 m entre as linhas (se encontram em cerca de 8 s).
-    /// Andam a 1,3 m/s e empurram com esforço 0,6. Cada bloco é dividido em companhias com capitão e
+    /// Andam a 1,3 m/s com esforço 0,6, sem ordem de empurrar em massa. Cada bloco é dividido em companhias com capitão e
     /// segundo, e cada lado tem um general parado atrás do centro (2 homens a mais que `homens`).
     pub fn nova(homens: usize, semente: u64) -> Self {
         Self::nova_a(homens, semente, 20.0)
@@ -300,7 +300,7 @@ impl Batalha {
             let x = (col - largura as f32 / 2.0) * espaco;
             let s = if lado == 0 { 1.0 } else { -1.0 };
             let y = -s * (meio_vao + fila * espaco);
-            b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
+            b.por(f, x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, false);
             *b.fila.last_mut().expect("homem") = (k / largura) as u16;
         }
         b.fazer_amigos(0, por_lado, largura);
@@ -326,7 +326,7 @@ impl Batalha {
                 let (col, fila) = ((k % larg) as f32, k / larg);
                 let x = (col - larg as f32 / 2.0) * espaco;
                 let y = -s * (10.0 + fila as f32 * espaco);
-                b.por(Homem::gerar(id, semente), x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, true);
+                b.por(Homem::gerar(id, semente), x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, false);
                 *b.fila.last_mut().expect("homem") = fila as u16;
                 id += 1;
             }
@@ -339,6 +339,16 @@ impl Batalha {
         b.por_general(0, id, semente, -atras(fundo_a), (0.0, 1.0));
         b.por_general(1, id + 1, semente, atras(fundo_b), (0.0, -1.0));
         b
+    }
+
+    /// Troca a ordem inicial de todos para empurrar em massa (só para testes e medidas).
+    pub fn mandar_empurrar(&mut self) {
+        self.ordem_empurra.fill(true);
+        self.empurra.fill(true);
+        for c in &mut self.companhias {
+            c.ordens[0].empurra = true;
+            c.mandada.empurra = true;
+        }
     }
 
     /// Laços nascem na formação: cada vizinho de fila ou de coluna vira amigo com chance de 60%
@@ -1590,6 +1600,7 @@ pub fn medir_cansaco(segundos: usize) -> Vec<f32> {
 /// Cena padrão: a cada `cada` segundos, (tempo, caídos, desmaiados, mortos, fugindo, medo médio, cansaço médio).
 pub fn medir_cena(homens: usize, segundos: usize, cada: usize, mente: bool) -> Vec<(usize, usize, usize, usize, usize, f32, f32)> {
     let mut b = Batalha::nova(homens, 1415);
+    b.mandar_empurrar();
     b.mente = mente;
     let mut linhas = Vec::new();
     for s in 1..=segundos {
@@ -1934,6 +1945,57 @@ pub fn medir_chegada(semente: u64) -> Vec<String> {
             linha += &format!(" {:.0} m: {:.1} s |", a.2, a.4);
         }
         linhas.push(linha);
+    }
+    linhas
+}
+
+/// Empilhamento: 100 × 30 contra 100 × 30. A cada 30 s, entre os firmes a até 6 m de um inimigo firme,
+/// a distância até o companheiro mais perto à frente e ao lado (mediana, m; procura até 1,5 m), e
+/// quantos têm alguém da frente a menos de 0,45 m (o espaço cerrado de Asclepiódoto).
+pub fn medir_fileiras(semente: u64, empurra: bool) -> Vec<String> {
+    let mut b = Batalha::frente(100, 30, 100, 30, semente);
+    if empurra {
+        b.mandar_empurrar();
+    }
+    let mut linhas = Vec::new();
+    for t in 1..=4 {
+        for _ in 0..30 * HZ {
+            b.passo();
+        }
+        let (mut frente, mut lado) = (Vec::new(), Vec::new());
+        let (mut zona, mut passou) = (0, 0);
+        for i in (0..b.homens()).filter(|&i| b.apto(i)) {
+            let (mut df, mut dl, mut perto, mut atras) = (f32::MAX, f32::MAX, false, false);
+            for j in (0..b.homens()).filter(|&j| j != i && b.apto(j)) {
+                let (dx, dy) = ((b.x[j] - b.x[i]).abs(), (b.y[j] - b.y[i]) * if b.lado[i] == 0 { 1.0 } else { -1.0 });
+                if b.lado[j] != b.lado[i] {
+                    perto |= dx * dx + dy * dy < 36.0;
+                    atras |= dy < -0.5 && dx * dx + dy * dy < 9.0;
+                } else if dy > 0.0 && dx < 0.3 {
+                    df = df.min(dy);
+                } else if dy.abs() < 0.3 {
+                    dl = dl.min(dx);
+                }
+            }
+            if perto {
+                zona += 1;
+                passou += atras as usize;
+                if df < 1.5 {
+                    frente.push(df);
+                }
+                if dl < 1.5 {
+                    lado.push(dl);
+                }
+            }
+        }
+        frente.sort_by(f32::total_cmp);
+        lado.sort_by(f32::total_cmp);
+        let med = |v: &Vec<f32>| v.get(v.len() / 2).copied().unwrap_or(f32::NAN);
+        let colados = frente.iter().filter(|&&d| d < 0.45).count();
+        linhas.push(format!(
+            "fileiras semente={semente} empurra={empurra} t={} s | a até 6 m do inimigo: {zona} | com inimigo atrás {passou} | à frente {:.2} m, ao lado {:.2} m | colados no da frente {:.0}%",
+            t * 30, med(&frente), med(&lado), 100.0 * colados as f32 / zona.max(1) as f32
+        ));
     }
     linhas
 }

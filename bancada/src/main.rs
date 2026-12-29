@@ -135,6 +135,16 @@ fn main() {
         return;
     }
 
+    if std::env::args().any(|a| a == "--fileiras") {
+        for semente in 1..=2 {
+            for empurra in [false, true] {
+                for l in sim::medir_fileiras(semente, empurra) {
+                    println!("{l}");
+                }
+            }
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--ordens") {
         for l in sim::medir_chegada(1) {
             println!("{l}");
@@ -178,9 +188,13 @@ fn main() {
             ("fundo 100x40 contra raso 100x10", 100, 40, 100, 10, 1..=4),
             ("mesmo número: fundo 50x40 contra largo 200x10", 50, 40, 200, 10, 1..=4),
         ];
+        // `--ate S` muda a duração máxima (240 s); `--sementes N` corta o número de sementes por caso.
+        let numero = |nome: &str| args.iter().position(|a| a == nome).and_then(|i| args.get(i + 1)?.parse::<u64>().ok());
+        let ate = numero("--ate").unwrap_or(240) as f32;
+        let corte = numero("--sementes").unwrap_or(u64::MAX);
         for (nome, la, fa, lb, fb, sementes) in casos {
-            for semente in sementes {
-                let r = sim::medir_batalha(sim::Batalha::frente(la, fa, lb, fb, semente), 240.0);
+            for semente in sementes.filter(|&s| s <= corte) {
+                let r = sim::medir_batalha(sim::Batalha::frente(la, fa, lb, fb, semente), ate);
                 let v = match r.vencedor {
                     Some(0) => "azul",
                     Some(_) => "vermelho",

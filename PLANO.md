@@ -73,7 +73,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 
 **Etapa 2**
 5. 2e: Fabricio jogar e apontar o que está errado.
-6. 2b: girar uma companhia encaixada na linha a desmancha, e na luta os homens se empilham em filas indianas com vãos entre elas. Vistos na janela; falta investigar.
+6. 1c: ninguém quebra, nem em 30 min de luta com 18% de mortos: falta o desgaste do ânimo ao longo da batalha (medo e cansaço de longo prazo, perdas da companhia, flanco). Sem isso a batalha não termina. 2b: girar uma companhia encaixada na linha a desmancha.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
 9. 2a: general vermelho que comande; hoje só vale a ordem inicial.
@@ -86,7 +86,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 14. Plano detalhado da etapa, que ainda não existe: descer para o capitão, voz como único meio dele, ordens do general ainda viajando, outros comandantes seguindo a última ordem conforme o temperamento.
 
 **Etapa 4**
-15. Escudo e lança como corpos (hoje o escudo é só um fator de defesa e a estocada não empurra) e rastejar, para quem tem a perna inutilizada.
+15. Escudo e lança como corpos, de que depende também a ordem de empurrar em massa (hoje o escudo é só um fator de defesa e a estocada não empurra) e rastejar, para quem tem a perna inutilizada.
 16. Comparar o cálculo leve com o completo em batalhas pequenas (contradição 3).
 17. Figurinhas geradas do modelo 3D no lugar das silhuetas (contradição 4).
 
