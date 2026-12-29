@@ -20,6 +20,8 @@ const VERSAO: &str = match option_env!("ANABASIS_VERSAO") {
     Some(v) => v,
     None => "local",
 };
+mod texto;
+
 const HOMENS: usize = 20000;
 const SEMENTE: u64 = 1415;
 /// Distância entre as linhas no começo da partida, m: cerca de 40 s até o choque, para dar ordens.
@@ -61,6 +63,7 @@ struct Gpu {
     grupo: wgpu::BindGroup,
     instancias: wgpu::Buffer,
     capacidade: usize,
+    painel: texto::Painel,
 }
 
 impl Gpu {
@@ -163,7 +166,8 @@ impl Gpu {
         });
         let capacidade = HOMENS;
         let instancias = criar_instancias(&device, capacidade);
-        Ok(Gpu { surface, device, queue, config, placa, pipeline, uniforme, grupo, instancias, capacidade })
+        let painel = texto::Painel::novo(&device, &queue, config.format);
+        Ok(Gpu { surface, device, queue, config, placa, pipeline, uniforme, grupo, instancias, capacidade, painel })
     }
 
     fn redimensionar(&mut self, largura: u32, altura: u32) {
@@ -174,7 +178,8 @@ impl Gpu {
         }
     }
 
-    fn desenhar(&mut self, cam: &Camera, inst: &[Inst]) {
+    fn desenhar(&mut self, cam: &Camera, inst: &[Inst], letras: &[texto::Letra]) {
+        self.painel.preparar(&self.device, &self.queue, letras, cam.tela);
         if inst.len() > self.capacidade {
             self.capacidade = inst.len();
             self.instancias = criar_instancias(&self.device, self.capacidade);
@@ -216,6 +221,7 @@ impl Gpu {
             passe.set_bind_group(0, &self.grupo, &[]);
             passe.set_vertex_buffer(0, self.instancias.slice(..));
             passe.draw(0..6, 0..inst.len() as u32);
+            self.painel.desenhar(&mut passe);
         }
         self.queue.submit([cmd.finish()]);
         self.queue.present(quadro);
@@ -267,6 +273,9 @@ struct App {
     apertou_em: (f32, f32),
     retorno: String,
     avisos_vistos: usize,
+    /// Painel desenhado na janela (só no Windows) e se a ajuda está aberta (H).
+    letras: Vec<texto::Letra>,
+    ajuda: bool,
 }
 
 impl App {
@@ -299,6 +308,8 @@ impl App {
             apertou_em: (0.0, 0.0),
             retorno: String::new(),
             avisos_vistos: 0,
+            letras: Vec::new(),
+            ajuda: true,
         }
     }
 
@@ -399,7 +410,7 @@ impl App {
         let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: self.modo, _p: [0, 0] };
         let t = Instant::now();
         if let Some(gpu) = self.gpu.as_mut() {
-            gpu.desenhar(&cam, &self.inst);
+            gpu.desenhar(&cam, &self.inst, &self.letras);
         }
         let ms = t.elapsed().as_secs_f32() * 1000.0;
         self.ms_quadro = self.ms_quadro * 0.95 + ms * 0.05;
@@ -440,16 +451,59 @@ impl App {
                 }
             }
             self.avisos_vistos = b.avisos_total;
-            let titulo = format!(
-                "Anabasis · {:.0} s · {}× · {escolha} · {} · {aviso}",
-                self.tempo_sim, self.velocidade, self.retorno
-            );
+            let desempenho = format!("{:.0} qps, p95 {p95:.1} ms, passo {:.1} ms", self.qps, self.ms_passo);
+            let titulo = format!("Anabasis · {:.0} s · {}× · {desempenho} · {aviso}", self.tempo_sim, self.velocidade);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let lado = |l: u8| {
+                    let (mut firmes, mut fugindo, mut caidos, mut mortos) = (0, 0, 0, 0);
+                    for i in (0..b.homens()).filter(|&i| b.lado[i] == l) {
+                        if b.apto(i) {
+                            firmes += 1;
+                        } else if b.condicao[i] == sim::MORTO {
+                            mortos += 1;
+                        } else if b.fuga[i] != 0 {
+                            fugindo += 1;
+                        } else {
+                            caidos += 1;
+                        }
+                    }
+                    format!("{firmes:>5} firmes · {fugindo:>4} fugindo · {caidos:>4} no chão · {mortos:>4} mortos")
+                };
+                let mut cima = vec![
+                    format!("{:.0} s de batalha · tempo {}× · {desempenho}", self.tempo_sim, self.velocidade),
+                    format!("Azul (você)  {}", lado(0)),
+                    format!("Vermelho     {}", lado(1)),
+                    String::new(),
+                ];
+                let mut e = escolha.clone();
+                e[..1].make_ascii_uppercase();
+                match e.split_once(" firmes, ") {
+                    Some((quem, ordem)) => cima.extend([format!("{quem} firmes"), format!("  {ordem}")]),
+                    None => cima.push(e),
+                }
+                if !self.retorno.is_empty() {
+                    cima.push(format!("Última ordem: {}", self.retorno));
+                }
+                if self.modo != 0 {
+                    cima.push(format!("Mostrando: {}", MODOS[self.modo as usize]));
+                }
+                let t = self.tela();
+                let escala = self.janela.as_ref().map_or(1.0, |j| j.scale_factor() as f32);
+                self.letras.clear();
+                texto::bloco(&mut self.letras, &cima, texto::Canto::CimaEsquerda, t, escala);
+                let avisos = b.avisos[b.avisos.len().saturating_sub(6)..].to_vec();
+                texto::bloco(&mut self.letras, &avisos, texto::Canto::BaixoDireita, t, escala);
+                let ajuda: Vec<String> =
+                    if self.ajuda { COMANDOS.iter().map(|l| l.to_string()).collect() } else { vec!["H comandos".into()] };
+                texto::bloco(&mut self.letras, &ajuda, texto::Canto::BaixoEsquerda, t, escala);
+            }
             let texto = format!(
                 "Anabasis {VERSAO} · {placa}\n\
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo} · companhias sem comando {sem_comando} de {companhias}\n\
                  {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar\n\
-                 você é o general azul · clique: escolher companhia · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não · T tempo 1×/2×/4×\n\
+                 você é o general azul · clique: escolher companhia · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não\n\
                  {escolha} · {} · {}",
                 self.tempo_sim,
                 self.tempo_real,
@@ -458,12 +512,7 @@ impl App {
                 self.ms_passo,
                 self.ms_quadro,
                 100.0 / self.escala,
-                match self.modo {
-                    0 => "lado e condição (amarelo: fugindo; claro: recuando; branco: capitão, segundo e general)",
-                    1 => "pressão no peito",
-                    2 => "medo",
-                    _ => "sangue perdido",
-                },
+                MODOS[self.modo as usize],
                 self.retorno,
                 b.avisos[b.avisos.len().saturating_sub(6)..].join(" · "),
             );
@@ -472,7 +521,33 @@ impl App {
     }
 }
 
-/// Escreve o painel: na página, no quadro de texto; no Windows, no título da janela.
+const MODOS: [&str; 4] = [
+    "lado e condição (amarelo: fugindo; claro: recuando; branco: capitão, segundo e general)",
+    "pressão no peito",
+    "medo",
+    "sangue perdido",
+];
+
+/// Comandos mostrados na janela do Windows (H abre e fecha). Só letras do Latin-1.
+#[cfg(not(target_arch = "wasm32"))]
+const COMANDOS: [&str; 15] = [
+    "Você é o general azul. Clique numa companhia.",
+    "",
+    "1  avançar            2  parar",
+    "3  recuar             9  perseguir ou não",
+    "4  girar à esquerda   5  girar à direita",
+    "6  alargar a frente   7  estreitar",
+    "8  espaço entre homens",
+    "",
+    "1, 2, 3 e 9 vão por corneta.",
+    "4 a 8 vão por mensageiro (ponto amarelo).",
+    "",
+    "T  tempo 1×, 2×, 4×   R  recomeçar",
+    "P  pressão  M  medo  S  sangue",
+    "Roda: zoom   Arrastar: mover",
+    "H  esconder os comandos",
+];
+
 /// Comandos, impressos no console do Windows ao abrir.
 pub const AJUDA: &str = "Anabasis: você é o general azul. Clique numa companhia azul para escolhê-la (fica verde).\n\
 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° para a esquerda/direita · 6/7 alargar/estreitar a frente\n\
@@ -480,6 +555,7 @@ pub const AJUDA: &str = "Anabasis: você é o general azul. Clique numa companhi
 Ordem simples vai por corneta; ordem de forma vai por mensageiro (ponto amarelo). No barulho da luta, ninguém ouve.\n\
 Roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar. Os avisos das ordens aparecem aqui.";
 
+/// Escreve o painel da página (navegador) ou o título da janela (Windows).
 fn mostrar(janela: Option<&Window>, texto: &str, titulo: &str) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -604,6 +680,7 @@ impl ApplicationHandler<()> for App {
                 if let Key::Character(c) = &event.logical_key {
                     match c.as_str() {
                         "r" | "R" => self.recomecar(),
+                        "h" | "H" => self.ajuda = !self.ajuda,
                         "p" | "P" => self.modo = if self.modo == 1 { 0 } else { 1 },
                         "m" | "M" => self.modo = if self.modo == 2 { 0 } else { 2 },
                         "s" | "S" => self.modo = if self.modo == 3 { 0 } else { 3 },
@@ -719,9 +796,11 @@ mod testes {
 
     #[test]
     fn shader_valido() {
-        let modulo = naga::front::wgsl::parse_str(include_str!("desenho.wgsl")).expect("WGSL");
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
-            .validate(&modulo)
-            .expect("validação");
+        for fonte in [include_str!("desenho.wgsl"), include_str!("texto.wgsl")] {
+            let modulo = naga::front::wgsl::parse_str(fonte).expect("WGSL");
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+                .validate(&modulo)
+                .expect("validação");
+        }
     }
 }

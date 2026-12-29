@@ -42,7 +42,9 @@ fn vs(
     if (caido) {
         meia = vec2<f32>(0.95, 0.25);
     }
-    let m = max(meia, vec2<f32>(0.75 / cam.escala));
+    // General e mensageiro são pontos maiores de longe, para se achar na tela.
+    let menor = select(0.75, 3.0, ((estado >> 8u) & 3u) >= 2u);
+    let m = max(meia, vec2<f32>(menor / cam.escala));
     // x local: para a frente (ou dos pés à cabeça); y local: para a direita.
     let local = c * m;
     let direita = vec2<f32>(d.y, -d.x);
