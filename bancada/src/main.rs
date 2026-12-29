@@ -131,6 +131,13 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--setor") {
+        for semente in 1..=3 {
+            println!("{}", sim::medir_setor(semente));
+        }
+        return;
+    }
+
     if args.iter().any(|a| a == "--bateria") {
         type Caso = (&'static str, usize, usize, usize, usize, std::ops::RangeInclusive<u64>);
         let casos: [Caso; 3] = [

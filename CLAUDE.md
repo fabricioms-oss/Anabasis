@@ -58,6 +58,7 @@ Determinismo: cada homem calcula o próprio estado novo lendo só o passo anteri
 - Mente: `cargo run --release -p bancada -- --mente` (cena padrão com e sem mente por 60 s, contágio por disciplina, cansaço).
 - Combate: `cargo run --release -p bancada -- --combate` (20 duelos, cena padrão por 120 s por lado, estocadas por fileira, motivos das mortes).
 - Bateria: `cargo run --release -p bancada -- --bateria` (16 batalhas de até 240 s; cerca de 20 min na nuvem; rodar em segundo plano com a saída num arquivo).
+- Debandada local: `cargo run --release -p bancada -- --setor` (100 × 30 contra 100 × 30, trecho de 20 filas azuis sem disciplina no meio; fração que já fugiu por distância ao trecho, 3 sementes, cerca de 2 min na nuvem).
 - Escala: `cargo run --release -p bancada -- --escala` (5, 10, 20 e 30 mil; tempo de mente, corpo e combate; memória estimada).
 - Ver no navegador: https://fabricioms-oss.github.io/Anabasis/ (publicado sozinho a cada push no main pelo `pages.yml`; precisa do GitHub Pages ligado em Settings > Pages > Source: GitHub Actions, que a sessão na nuvem não consegue ligar).
 - Velocidade sem o Fabricio: o `windows.yml` roda a cada push e imprime a bancada (1 e 4 núcleos) no Windows do GitHub; ler com `gh run view ID -R fabricioms-oss/Anabasis --log | grep homens=`. Compara versões; não é o PC de meta. O .exe só é baixado pelo Fabricio no fim de cada etapa.
@@ -112,7 +113,13 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Bateria, pulsos → pulsos e perseguição. Neutro (8 sementes): quebras 1 → 5 (aos 184–240 s); mortos do vencido 3,1–4,7%, do vencedor 2,7–4,0% (sem a quebra aos 240 s, que não deixa tempo de perseguir). Profundidade: o fundo vence as 4, mais cedo (164–240 s → 162–200 s); o raso perde 8,4–10,8% (antes 6,3–10,2%), e os mortos que tinham fugido sobem de 9–18 para 19–32. Mesmo número: ninguém quebra; mortos depois de fugir sobem de 3–14 para 10–16 no largo.
   - Custo, nuvem, cena padrão de 10 s (ainda ninguém foge; impressão digital igual, 522221300fe35931): 1 núcleo 12,30 ms, 2 núcleos 7,14 ms (antes 15,39 e 10,30; diferença é ruído da nuvem).
   - Limites: a bateria para 30 s depois da quebra ou aos 240 s, então mede só o começo da perseguição; o vencido ainda perde menos que os 14–15% de Krentz. Quem persegue pisa com cuidado perto de caídos, e a faixa de corpos na linha de choque segura a perseguição. Quem foge e quem persegue correm na mesma velocidade; só morre quem fica preso na multidão, ferido ou caído. Ninguém larga o escudo para correr. Não há cavalaria nem tropa leve, que faziam a maior parte da matança na fuga. O alívio pela vitória e a velocidade por disciplina são estimativas.
-- Próximo: item 2 da lista (debandada local), se aprovado.
+- Debandada local (item 2 da lista). Fonte: com medo, cada homem cobre o lado sem escudo com o escudo do vizinho da direita, e os outros seguem o da ponta pelo mesmo medo (Tucídides 5.71); em Mantineia o vencedor entra pelo buraco que não foi fechado (5.72).
+  - Teste do trecho fraco (20 filas azuis com disciplina 0,05 e coragem 0,2 no meio da linha), fração dos azuis que já fugiram aos 30 / 60 / 90 / 120 s, 3 sementes: trecho fraco 0,92–0,95 já aos 30 s; até 9 m dele 0,12–0,17 / 0,36–0,52 / 0,74–0,78 / 0,82–0,94; de 9 a 18 m 0 / 0,04–0,06 / 0,32–0,52 / 0,52–0,85; além de 18 m 0 / 0 / 0,02–0,05 / 0,08–0,49. O pânico já nasce num trecho e corre pela linha, cerca de 9 m a cada 30 s, sem mudar nada na mente.
+  - A medida da bateria (os 50 primeiros a fugir espalhados pela frente) enganava: com tropa igual em toda a frente não há trecho fraco, e os primeiros a fugir nascem em qualquer lugar.
+  - Tentativas desfeitas: (a) medo de lado aberto e de inimigo do lado ou atrás: no choque as linhas se misturam e isso aparece em toda a frente; tudo quebra em 26–101 s quase sem mortos e o lado fundo perde 2 de 4 para o raso. (b) Medo pelos amigos que fogem (0,3 cada) ou caem (0,2 cada): no trecho fraco a linha inteira cai em 90–120 s; na bateria neutra as 8 quebram em 89–155 s (antes 5, em 184–240 s) e os mortos caem para 0,7–2,5% por lado, mais longe de Krentz. Os laços aceleram o que já existe e pioram a bateria.
+  - Simulação sem mudança (impressão digital 522221300fe35931); só entrou o teste.
+  - Limites: falta ver o vizinho fugir a meia distância (Mantineia: a ala que vencia fugiu ao ver o centro derrotado); a velocidade do pânico pela linha não tem fonte para comparar.
+- Próximo: item 4 da lista (envolvimento), se aprovado.
 
 ## Commits
 Terminar a mensagem de commit com:

@@ -1402,6 +1402,47 @@ impl Batalha {
 
 /// Escala: ms por passo, ms médio por parte (mente, corpo, combate) e memória estimada, com `nucleos`.
 #[cfg(feature = "paralelo")]
+/// Debandada local: 100 × 30 contra 100 × 30, com um trecho de 20 filas do azul no meio da linha muito
+/// pouco disciplinado e pouco corajoso. Fração dos azuis que já fugiram, por distância (na largada) até
+/// o trecho fraco, aos 30, 60, 90 e 120 s.
+pub fn medir_setor(semente: u64) -> String {
+    let mut b = Batalha::frente(100, 30, 100, 30, semente);
+    const FAIXAS: [(f32, f32, &str); 4] = [(0.0, 9.0, "fraco"), (9.0, 18.0, "0-9m"), (18.0, 27.0, "9-18m"), (27.0, 99.0, "18m+")];
+    let mut faixa = vec![usize::MAX; b.homens()];
+    let mut total = [0usize; 4];
+    for i in 0..b.homens() {
+        if b.lado[i] != 0 {
+            continue;
+        }
+        let ax = b.x[i].abs();
+        let k = FAIXAS.iter().position(|&(a, z, _)| ax >= a && ax < z).unwrap();
+        faixa[i] = k;
+        total[k] += 1;
+        if k == 0 {
+            b.fichas[i].tracos.disciplina = 0.05;
+            b.fichas[i].tracos.coragem = 0.2;
+        }
+    }
+    let mut linha = format!("setor semente={semente} |");
+    for t in [30u64, 60, 90, 120] {
+        while b.passo < t * 30 {
+            b.passo();
+        }
+        let mut fugiu = [0usize; 4];
+        for i in 0..b.homens() {
+            if faixa[i] != usize::MAX && b.fugiu[i] {
+                fugiu[faixa[i]] += 1;
+            }
+        }
+        linha += &format!(" {t}s:");
+        for k in 0..4 {
+            linha += &format!(" {}={:.2}", FAIXAS[k].2, fugiu[k] as f32 / total[k] as f32);
+        }
+        linha += " |";
+    }
+    linha
+}
+
 pub fn medir_escala(homens: usize, passos: u64, nucleos: usize) -> (Vec<f64>, [f64; 3], usize) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(nucleos).build().expect("núcleos");
     pool.install(|| {
