@@ -136,7 +136,8 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - Custo, nuvem: impressão digital dos primeiros 10 s igual (2200c386f0250e68); a diferença de tempo foi ruído.
   - Limites: quem tem a perna inutilizada não se arrasta nem é ajudado; caídos não levantam enquanto alguém pisa em qualquer parte do corpo.
 - Custo do corpo (item 5), avaliado e não feito: pular subpassos de quem não está encostado rende pouco, porque quem anda em formação precisa dos vizinhos a cada subpasso para manter 0,5 s até o da frente, e na formação de 0,9 m quase ninguém fica longe o bastante (seria preciso mais de 1 a 2 m de folga). Baixar de 4 para 3 subpassos mudaria toda a física medida.
-- Próximo: vista longa para o envolvimento (quem não vê inimigo a 15 m olha até cerca de 75 m).
+- Vista longa para o envolvimento, testada e desfeita: quem não vê inimigo a 15 m olhava até cerca de 75 m (células de 25 m). Mesmo número: o largo passa a vencer as 4 (138–194 s). Mas o fundo perde 1 de 4 para o raso e, em outra, termina com 1007 firmes de 4 mil. Dentro do fundo (sementes 1 e 3, 180 s): 2137–2170 caídos (só 195–247 com perna ferida), 936–952 fugindo, 2742–2853 já fugiram. A fuga começa no fundo do bloco aos 90–120 s; quem foge corre a 3 m/s sobre os caídos, tropeça, e cada caído assusta mais (peso dos companheiros caídos à vista).
+- Próximo: essa cascata (fuga → tropeço → caído → medo) dentro do bloco fundo; depois tentar de novo a vista longa.
 
 ## Commits
 Terminar a mensagem de commit com:
