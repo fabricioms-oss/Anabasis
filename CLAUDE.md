@@ -204,6 +204,8 @@ PC de meta: i7-12700F (8 núcleos de desempenho + 4 de eficiência, 20 threads),
   - A quebra corre: a fração fugindo passa de 0,05 para 0,2 em 10 s.
   - Custo, nuvem, 2 núcleos, até o choque: 9,12 / 14,47 → 8,93 / 12,69 ms (ruído). Impressão digital nova 8fb1feef93e386ee.
   - Limites: mais curta que a hora ou mais das fontes; o vencido ainda morre pouco na fuga (Krentz: até 14–15%), porque quem foge corre igual a quem persegue; de um quarto a metade das mortes em luta longa é por sufocamento, provavelmente caídos pisados (não investigado); todos os lados têm a mesma tropa; a perseguição contida não foi repetida.
+- PC de meta com o desgaste do ânimo (30/12/2026, commit bb4a1de; mediana / p95): 20 mil até o choque, 1 núcleo 9,51 / 10,34 ms; 4 núcleos 3,63 / 4,39; 20 núcleos 3,18 / 3,61 (antes 8,13 / 11,62; 3,05 / 4,37; 2,53 / 2,93: mediana 17 a 26% mais cara). Escala com 20 núcleos: 5 mil 1,32 / 1,60; 10 mil 1,97 / 2,37; 30 mil 4,41 / 4,91. Impressão digital igual à da nuvem.
+  - Luta longa, 4 núcleos, por minuto: 10,66 / 106,92; 92,21 / 112,19; 98,34 / 123,52; 103,24 / 127,52. O mesmo cálculo (impressão digital 6e9e80127dbb6a22 nas duas máquinas) na nuvem, com 2 núcleos: 22,80 / 28,48; 28,49 / 33,20; 30,27 / 35,60; 33,86 / 38,64. Pela razão da bancada curta (3,63 / 8,93) o PC deveria dar cerca de 14 ms no 4º minuto. A perda de 7 vezes vem da máquina, não do cálculo; causa não provada. Suspeita: o Windows tira velocidade do programa quando a janela perde o foco (núcleos de eficiência); outras: calor, outro programa. Falta repetir com a janela em foco e olhar o p95 no `anabasis.exe`.
 - Próximo: Fabricio joga o `.exe` e aponta o que está errado ou ruim de controlar. O que vem depois está em Pendências, no `PLANO.md`.
 
 ## Commits
