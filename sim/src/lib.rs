@@ -12,6 +12,7 @@
 
 pub mod combate;
 pub mod comando;
+pub mod general;
 pub mod sinal;
 pub mod corpo;
 mod grade;
@@ -132,6 +133,8 @@ pub struct Batalha {
     pub companhia: Vec<u16>,
     pub companhias: Vec<comando::Companhia>,
     pub general: [u32; 2],
+    /// Generais que comandam sozinhos, por lado (`general.rs`); `None`: só quem está de fora manda.
+    pub planos: [Option<general::Plano>; 2],
     /// Posto de cada homem (`comando::SOLDADO`, `OFICIAL` ou `GENERAL`).
     pub posto: Vec<u8>,
     /// Lugar de cada homem na companhia (fileira × filas + fila, da esquerda) e a versão da ordem da
@@ -320,6 +323,12 @@ impl Batalha {
     /// lado 1 (vermelho) com `larg_b` × `fundo_b`, centrados em x = 0. Mesma vontade da cena padrão,
     /// com companhias e um general por lado.
     pub fn frente(larg_a: usize, fundo_a: usize, larg_b: usize, fundo_b: usize, semente: u64) -> Self {
+        Self::frente_a(larg_a, fundo_a, larg_b, fundo_b, semente, 20.0)
+    }
+
+    /// A mesma cena com `vao` metros entre as linhas.
+    pub fn frente_a(larg_a: usize, fundo_a: usize, larg_b: usize, fundo_b: usize, semente: u64, vao: f32) -> Self {
+        let meio_vao = vao * 0.5;
         let espaco = 0.9;
         let mut b = Batalha::vazia(semente);
         let mut id = 0u64;
@@ -328,7 +337,7 @@ impl Batalha {
             for k in 0..larg * fundo {
                 let (col, fila) = ((k % larg) as f32, k / larg);
                 let x = (col - larg as f32 / 2.0) * espaco;
-                let y = -s * (10.0 + fila as f32 * espaco);
+                let y = -s * (meio_vao + fila as f32 * espaco);
                 b.por(Homem::gerar(id, semente), x, y, (0.0, s), lado, (0.0, 1.3 * s), 0.6, false);
                 *b.fila.last_mut().expect("homem") = fila as u16;
                 id += 1;
@@ -338,7 +347,7 @@ impl Batalha {
         b.fazer_amigos(larg_a * fundo_a, larg_b * fundo_b, larg_b);
         b.formar_companhias(0, larg_a * fundo_a, larg_a);
         b.formar_companhias(larg_a * fundo_a, larg_b * fundo_b, larg_b);
-        let atras = |fundo: usize| 10.0 + fundo as f32 * espaco + comando::GENERAL_ATRAS;
+        let atras = |fundo: usize| meio_vao + fundo as f32 * espaco + comando::GENERAL_ATRAS;
         b.por_general(0, id, semente, -atras(fundo_a), (0.0, 1.0));
         b.por_general(1, id + 1, semente, atras(fundo_b), (0.0, -1.0));
         b
@@ -480,6 +489,7 @@ impl Batalha {
         campo.montar(self);
         self.campo = campo;
         if !self.companhias.is_empty() {
+            self.generais_passo();
             self.sinais_passo();
         }
         let mut ps = std::mem::take(&mut self.pensamentos);
@@ -1416,6 +1426,53 @@ mod testes {
         b.ordem_versao[novo] = v;
         rodar_s(&mut b, 4.0);
         assert!(sabem(&b, 0, v) > 0.8, "só {:.0}% sabem", 100.0 * sabem(&b, 0, v));
+    }
+
+    /// A ponta da linha alarga só para fora: a frente não sai do lugar, os de trás ocupam os lugares
+    /// novos ao lado, e a vizinha não é invadida.
+    #[test]
+    fn ponta_alarga_para_fora() {
+        let mut b = Batalha::frente(30, 24, 20, 5, 4);
+        parar_todos(&mut b);
+        let c = (0..3).find(|&c| b.ponta(c) == 1).expect("ponta direita");
+        let antes: Vec<(f32, f32)> = (0..b.homens()).map(|i| (b.x[i], b.y[i])).collect();
+        let o = b.ordem_de_largura(c, 20);
+        b.ordenar_ja(c, o);
+        rodar_s(&mut b, 45.0);
+        // Formada, a parte de fora vira companhia do segundo.
+        assert_eq!(b.companhias.len(), 6, "não dividiu");
+        let (mut erro, mut n, mut mexeu, mut fora) = (0.0f32, 0, 0.0f32, 0);
+        for i in 0..b.homens() {
+            let k = b.companhia[i] as usize;
+            if k != c && k != 5 {
+                continue;
+            }
+            let comp = &b.companhias[k];
+            let (lx, ly) = comp.lugar(b.lugar[i], comp.ordem());
+            erro += ((lx - b.x[i]).powi(2) + (ly - b.y[i]).powi(2)).sqrt();
+            n += 1;
+            fora += (k == 5) as usize;
+            if b.fila[i] == 0 {
+                mexeu = mexeu.max((b.x[i] - antes[i].0).abs());
+            }
+        }
+        assert_eq!((n, fora), (240, 120));
+        assert!(b.comandante(c).is_some() && b.comandante(5).is_some() && b.companhias[5].segundo != comando::NENHUM);
+        assert!(b.companhias[5].ox > b.companhias[c].ox + 8.0);
+        assert!(erro / (n as f32) < 0.6, "longe do lugar: {:.2} m em média", erro / n as f32);
+        assert!(mexeu < 0.6, "a frente andou {mexeu:.2} m para o lado");
+        assert_eq!(b.contagem().0, 0, "alguém caiu na manobra");
+    }
+
+    /// O general automático abre a ponta e passa da linha inimiga; sem ele nada muda.
+    #[test]
+    fn general_automatico_abre_a_ponta() {
+        let mut b = Batalha::frente_a(40, 24, 40, 24, 4, 100.0);
+        b.comandar_sozinho(1);
+        rodar_s(&mut b, 30.0);
+        assert!((0..b.companhias.len()).any(|c| b.companhias[c].lado == 1 && b.companhias[c].ordens.len() > 1));
+        assert!((0..b.companhias.len()).all(|c| b.companhias[c].lado == 1 || b.companhias[c].ordens.len() == 1));
+        assert_eq!(b.avisos_total, 0, "o jogador ouviu as ordens do inimigo");
     }
 
     #[test]

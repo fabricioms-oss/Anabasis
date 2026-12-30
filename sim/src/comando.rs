@@ -45,6 +45,11 @@ pub const K_LUGAR: f32 = 0.5;
 pub const V_AJUSTE: f32 = 0.6;
 /// Fileira do estandarte (a contar de 0), com lutadores à frente dele. Estimativa.
 pub const FILEIRA_ESTANDARTE: usize = 5;
+/// O bloco de fora está formado quando os homens dele estão, em média, a menos disto do lugar, m
+/// (desvio de lado mais um terço do desvio de fundo).
+pub const FORMADA_M: f32 = 1.5;
+/// Quem está a mais de 2 m do lugar (mudança de forma) anda até isto, m/s, além da ordem. Estimativa.
+pub const V_EVOLUCAO: f32 = 1.5;
 /// Velocidade da ponta de fora num giro de ala, m/s. Estimativa (passo de marcha).
 pub const V_GIRO: f32 = 1.0;
 
@@ -62,6 +67,15 @@ pub struct Ordem {
     pub persegue: bool,
     /// Larga o giro que ainda estiver em andamento ou a caminho (parar, recuar).
     pub interrompe: bool,
+    /// Para que lado abrem os blocos de trás quando a frente alarga: -1 esquerda, 1 direita, 0 os dois.
+    pub abre: i8,
+}
+
+impl Ordem {
+    /// Alargada por blocos inteiros de 10 filas.
+    pub fn em_blocos(&self) -> bool {
+        self.filas as usize > FILAS_POR_COMPANHIA && (self.filas as usize).is_multiple_of(FILAS_POR_COMPANHIA)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -109,11 +123,47 @@ impl Companhia {
         self.ordens.last().expect("ordem de formação")
     }
 
+    /// Quantos blocos de 10 filas para a direita (positivo) ou esquerda fica o bloco `b` (0 é a frente).
+    fn lado_do_bloco(b: usize, abre: i8) -> f32 {
+        match abre {
+            0 => (if b % 2 == 1 { 1.0 } else { -1.0 }) * b.div_ceil(2) as f32,
+            l => l.signum() as f32 * b as f32,
+        }
+    }
+
+    /// Ponta esquerda e direita da frente, m, medidas do referencial (direita positiva).
+    pub fn pontas(&self, o: &Ordem) -> (f32, f32) {
+        let filas = o.filas.max(1) as usize;
+        if o.em_blocos() {
+            let largura = FILAS_POR_COMPANHIA as f32 * o.espaco;
+            let (mut e, mut d) = (0.0f32, 0.0f32);
+            for b in 0..filas / FILAS_POR_COMPANHIA {
+                let l = Self::lado_do_bloco(b, o.abre);
+                (e, d) = (e.min(l), d.max(l));
+            }
+            ((e - 0.5) * largura, (d + 0.5) * largura)
+        } else {
+            let meia = filas as f32 * o.espaco * 0.5;
+            (-meia, meia)
+        }
+    }
+
     /// Onde fica, no chão, o lugar número `k` com a forma da ordem `o`.
     pub fn lugar(&self, k: u16, o: &Ordem) -> (f32, f32) {
         let filas = o.filas.max(1) as usize;
-        let (col, fileira) = ((k as usize % filas) as f32, (k as usize / filas) as f32);
-        let lado = (col - (filas as f32 - 1.0) * 0.5) * o.espaco;
+        let k = k as usize;
+        let (col, fileira) = if o.em_blocos() {
+            // Alargar dobrando: a frente fica onde está; as fileiras de trás saem em blocos inteiros para
+            // o lado e avançam até a frente (dobrar a frente à custa do fundo, Asclepiódoto 10).
+            let fundo = (self.homens as usize).div_ceil(filas).max(1);
+            let (c, r) = (k % FILAS_POR_COMPANHIA, k / FILAS_POR_COMPANHIA);
+            let bloco = (r / fundo).min(filas / FILAS_POR_COMPANHIA - 1);
+            let passo = Self::lado_do_bloco(bloco, o.abre) * FILAS_POR_COMPANHIA as f32;
+            (c as f32 - (FILAS_POR_COMPANHIA as f32 - 1.0) * 0.5 + passo, (r - bloco * fundo) as f32)
+        } else {
+            ((k % filas) as f32 - (filas as f32 - 1.0) * 0.5, (k / filas) as f32)
+        };
+        let lado = col * o.espaco;
         let tras = fileira * o.espaco;
         // Direita de quem olha para (fx, fy) é (fy, -fx).
         (self.ox + self.fy * lado - self.fx * tras, self.oy - self.fx * lado - self.fy * tras)
@@ -172,6 +222,8 @@ impl Batalha {
         let mut soma = std::mem::take(&mut self.soma_companhia);
         soma.clear();
         soma.resize(nc, (0.0, 0.0, 0));
+        // Companhia em blocos: a referência é o bloco da frente, que não sai do lugar quando ela alarga.
+        let mut frente = vec![(0.0f64, 0.0f64, 0u32); nc];
         for i in 0..self.homens() {
             let c = self.companhia[i];
             if c == u16::MAX || !self.apto(i) {
@@ -179,10 +231,14 @@ impl Batalha {
             }
             let comp = &self.companhias[c as usize];
             let (lx, ly) = comp.lugar(self.lugar[i], comp.ordem());
+            let (px, py) = ((self.x[i] - (lx - comp.ox)) as f64, (self.y[i] - (ly - comp.oy)) as f64);
             let s = &mut soma[c as usize];
-            s.0 += (self.x[i] - (lx - comp.ox)) as f64;
-            s.1 += (self.y[i] - (ly - comp.oy)) as f64;
-            s.2 += 1;
+            (s.0, s.1, s.2) = (s.0 + px, s.1 + py, s.2 + 1);
+            let o = comp.ordem();
+            if o.em_blocos() && (self.lugar[i] as usize) < (comp.homens as usize).div_ceil(o.filas as usize) * FILAS_POR_COMPANHIA {
+                let s = &mut frente[c as usize];
+                (s.0, s.1, s.2) = (s.0 + px, s.1 + py, s.2 + 1);
+            }
         }
         // O referencial segue a ordem que o comandante conhece; cada ordem nova soma o giro dela ao
         // que falta (andar não apaga o giro); parar e recuar o interrompem.
@@ -193,23 +249,26 @@ impl Batalha {
                 while comp.versao < v {
                     comp.versao += 1;
                     let o = comp.ordem();
-                    let (giro, interrompe) = (o.giro, o.interrompe);
-                    comp.giro_resta = giro + if interrompe { 0.0 } else { comp.giro_resta };
+                    let (giro, fica) = (o.giro, if o.interrompe { 0.0 } else { 1.0 });
+                    comp.giro_resta = giro + fica * comp.giro_resta;
                 }
             }
         }
         for (c, &(sx, sy, n)) in soma.iter().enumerate() {
             let comp = &mut self.companhias[c];
+            // Só serve de referência se sobrou gente nele.
+            let (sx, sy, n) = if frente[c].2 >= 20 { frente[c] } else { (sx, sy, n) };
             if n > 0 {
                 comp.ox = (sx / n as f64) as f32;
                 comp.oy = (sy / n as f64) as f32;
             }
             let o = *comp.ordem();
             if comp.giro_resta != 0.0 {
-                let largura = (o.filas.max(1) as f32 * o.espaco).max(o.espaco);
+                let (esq, dir) = comp.pontas(&o);
+                let largura = (dir - esq).max(o.espaco);
                 let d = (V_GIRO / largura * DT).min(comp.giro_resta.abs()) * comp.giro_resta.signum();
                 // Ponta de dentro: girar para a esquerda pivota na ponta esquerda (esquerda = (-fy, fx)).
-                let meia = largura * 0.5 * comp.giro_resta.signum();
+                let meia = if comp.giro_resta > 0.0 { -esq } else { -dir };
                 let (px, py) = (comp.ox - comp.fy * meia, comp.oy + comp.fx * meia);
                 // Rotação por um ângulo pequeno, só com + − × ÷ e raiz (determinismo).
                 let (sen, cos) = (d, (1.0 - d * d).max(0.0).sqrt());
@@ -228,6 +287,79 @@ impl Batalha {
             comp.oy += comp.fy * o.v * DT;
         }
         self.soma_companhia = soma;
+        if self.passo.is_multiple_of(crate::HZ as u64) {
+            for c in 0..nc {
+                self.talvez_dividir(c);
+            }
+        }
+    }
+
+    /// Alargada em dois blocos e já formada, a companhia vira duas: o capitão fica com o bloco da frente,
+    /// e o segundo leva o de fora, com o corneteiro (dois centuriões por manípulo, cada um com a sua
+    /// metade: Políbio 6.24). Cada parte escolhe outro segundo na última fileira.
+    fn talvez_dividir(&mut self, c: usize) {
+        let comp = &self.companhias[c];
+        let o = *comp.ordem();
+        if o.filas as usize != 2 * FILAS_POR_COMPANHIA || comp.segundo == NENHUM || !self.apto(comp.segundo as usize) {
+            return;
+        }
+        let corte = (comp.homens as usize).div_ceil(o.filas as usize) * FILAS_POR_COMPANHIA;
+        let (mut erro, mut n) = (0.0f64, 0u32);
+        for i in (0..self.homens()).filter(|&i| self.companhia[i] as usize == c && self.apto(i) && self.lugar[i] as usize >= corte) {
+            let (lx, ly) = comp.lugar(self.lugar[i], &o);
+            let (dx, dy) = (lx - self.x[i], ly - self.y[i]);
+            // De lado conta mais: à frente, o bloco livre adianta uns metros do que já luta.
+            erro += ((dx * comp.fy - dy * comp.fx).abs() + (dx * comp.fx + dy * comp.fy).abs() / 3.0) as f64;
+            n += 1;
+        }
+        if n < 20 || erro > FORMADA_M as f64 * n as f64 {
+            return;
+        }
+        let nova = self.companhias.len();
+        let mut b = comp.clone();
+        let lado = Companhia::lado_do_bloco(1, o.abre) * FILAS_POR_COMPANHIA as f32 * o.espaco;
+        (b.ox, b.oy) = (comp.ox + comp.fy * lado, comp.oy - comp.fx * lado);
+        let simples = Ordem { filas: FILAS_POR_COMPANHIA as u16, giro: 0.0, interrompe: false, abre: 0, ..o };
+        for i in 0..self.homens() {
+            if self.companhia[i] as usize == c && self.lugar[i] as usize >= corte {
+                self.companhia[i] = nova as u16;
+                self.lugar[i] -= corte as u16;
+                self.ordem_versao[i] = 0;
+            }
+        }
+        b.homens = b.homens.saturating_sub(corte as u32);
+        b.capitao = b.segundo;
+        b.estandarte = NENHUM;
+        (b.ordens, b.mandada, b.versao, b.toque_versao, b.giro_resta) = (vec![simples], simples, 0, 0, 0.0);
+        (b.mandadas, b.num_movimento, b.num_forma, b.num_interrompe) = (0, 0, 0, 0);
+        self.companhias.push(b);
+        // Quem ficou: a mesma ordem, em 10 filas. Todos os que conhecem a versão atual conhecem a nova.
+        let comp = &mut self.companhias[c];
+        comp.homens = corte as u32;
+        comp.corneteiro = NENHUM;
+        comp.segundo = NENHUM;
+        let v = comp.versao as usize;
+        (comp.ordens[v].filas, comp.ordens[v].abre) = (FILAS_POR_COMPANHIA as u16, 0);
+        for o in comp.ordens.iter_mut().skip(v + 1) {
+            if o.filas as usize == 2 * FILAS_POR_COMPANHIA {
+                (o.filas, o.abre) = (FILAS_POR_COMPANHIA as u16, 0);
+            }
+        }
+        if comp.mandada.filas as usize == 2 * FILAS_POR_COMPANHIA {
+            (comp.mandada.filas, comp.mandada.abre) = (FILAS_POR_COMPANHIA as u16, 0);
+        }
+        for k in [c, nova] {
+            let capitao = self.companhias[k].capitao;
+            let ultimo = (0..self.homens())
+                .filter(|&i| self.companhia[i] as usize == k && self.apto(i) && i as u32 != capitao && self.posto[i] == SOLDADO)
+                .max_by_key(|&i| (self.lugar[i] as usize / FILAS_POR_COMPANHIA, std::cmp::Reverse(self.lugar[i])));
+            if let Some(i) = ultimo {
+                self.companhias[k].segundo = i as u32;
+                self.posto[i] = OFICIAL;
+            }
+        }
+        self.soma_companhia.push((0.0, 0.0, n));
+        self.avisar_de(c, &format!("o segundo formou a ponta de fora como companhia {}", nova + 1));
     }
 
     /// Para a mente, de quem é de uma companhia: frente da ordem, velocidade (com sinal), esforço,
@@ -247,10 +379,22 @@ impl Batalha {
             cx -= comp.fx * ao_longo;
             cy -= comp.fy * ao_longo;
         }
+        // Mudança de forma: quem vai para o lado e para a frente sai primeiro para o lado; quem volta para
+        // trás desce primeiro. Assim os blocos passam inteiros, sem se atravessar.
+        let (adiante, lateral) = (cx * comp.fx + cy * comp.fy, cx * comp.fy - cy * comp.fx);
+        let longe = 1.5 * K_LUGAR;
+        if o.em_blocos() && adiante.abs() > longe && lateral.abs() > longe {
+            if adiante > 0.0 {
+                (cx, cy) = (comp.fy * lateral, -comp.fx * lateral);
+            } else {
+                (cx, cy) = (comp.fx * adiante, comp.fy * adiante);
+            }
+        }
         let m = (cx * cx + cy * cy).sqrt();
-        if m > V_AJUSTE {
-            cx *= V_AJUSTE / m;
-            cy *= V_AJUSTE / m;
+        let teto = if o.em_blocos() && m > 2.0 * K_LUGAR { V_EVOLUCAO } else { V_AJUSTE };
+        if m > teto {
+            cx *= teto / m;
+            cy *= teto / m;
         }
         Some(OrdemDoHomem {
             frente: (comp.fx, comp.fy),
@@ -319,6 +463,7 @@ impl Batalha {
                 giro: 0.0,
                 persegue: true,
                 interrompe: false,
+                abre: 0,
             };
             self.companhias.push(Companhia {
                 lado,

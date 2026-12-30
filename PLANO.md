@@ -65,8 +65,8 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 ## Caminho até algo próximo do Total War
 Pedido do Fabricio em 29/12/2026. Estimativa: uma a duas semanas no ritmo atual. A ordem é proposta; cada fase espera o "sim".
 1. Batalha que termina: desgaste do ânimo (feita).
-2. Inimigo que comanda: general vermelho que reage, manobra e usa reservas (item 9).
-3. Comando com o mouse: várias companhias, arrastar no chão onde e com que frente formar.
+2. Inimigo que comanda: general vermelho que abre as alas e ataca o flanco (feita; as reservas vão para a fase 3).
+3. Comando com o mouse: várias companhias, arrastar no chão onde e com que frente formar. Traz a ordem de marchar para um lugar, que permite reservas aos dois generais.
 4. Tipos de tropa: arqueiros, cavalaria, infantarias diferentes por lado. Pede a época (item 18).
 5. 3D: câmera inclinada, soldados com corpo, escudo e lança, terreno com morros.
 6. Acabamento: som, tela inicial, escolha da batalha, resultado no fim.
@@ -85,7 +85,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 6. 2b: girar uma companhia encaixada na linha a desmancha. 1c: o vencido morre pouco na fuga e muitos caídos sufocam na luta longa.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
-9. 2a: general vermelho que comande; hoje só vale a ordem inicial.
+9. 2a: o general vermelho não usa reservas, não recua nem responde a um flanco atacado; quando um general morre, ninguém assume.
 10. 2d: confiança no capitão e no general (vem da 1c) e o grito na percepção.
 11. 2c: mensageiro com corpo e que desvie da luta; elmo atrapalhando ouvir.
 12. 2c: poeira escondendo o estandarte; perder o estandarte abalar a companhia. 2f: giro de ala por ordem com mais sementes (com 2, uma vitória e uma derrota).

@@ -181,6 +181,23 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--general") {
+        // General automático (vermelho, azul, nenhum, os dois), 100 × 30 contra 100 × 30, 100 m de vão, até 15 min.
+        for semente in 1..=3u64 {
+            for (nome, lados) in [("nenhum", &[][..]), ("vermelho", &[1][..]), ("azul", &[0][..]), ("os dois", &[0, 1][..])] {
+                let mut b = sim::Batalha::frente_a(100, 30, 100, 30, semente, 100.0);
+                for &l in lados {
+                    b.comandar_sozinho(l);
+                }
+                let r = sim::medir_batalha(b, 900.0);
+                println!(
+                    "general semente={semente} comanda={nome} | vence={:?} quebra_s={:.0} | mortos {:?} firmes {:?}",
+                    r.vencedor, r.t_quebra, r.mortos, r.firmes
+                );
+            }
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--partida") {
         // A batalha do jogo (20 mil, 100 m entre as linhas), sem nenhuma ordem, até quebrar ou 90 min.
         let r = sim::medir_batalha(sim::Batalha::nova_a(20000, 1415, 100.0), 5400.0);

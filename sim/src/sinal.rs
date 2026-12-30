@@ -100,6 +100,13 @@ impl Batalha {
         self.passo as f32 * crate::DT
     }
 
+    /// Aviso sobre uma companhia do jogador (azul). As do inimigo ele não fica sabendo.
+    pub(crate) fn avisar_de(&mut self, c: usize, texto: &str) {
+        if self.companhias[c].lado == 0 {
+            self.avisar(format!("companhia {}: {texto}", c + 1));
+        }
+    }
+
     fn avisar(&mut self, texto: String) {
         let t = self.tempo();
         self.avisos.push(format!("{t:.1} s: {texto}"));
@@ -138,7 +145,7 @@ impl Batalha {
         if r.forma {
             if r.num > comp.num_forma {
                 comp.num_forma = r.num;
-                (o.filas, o.espaco) = (r.ordem.filas, r.ordem.espaco);
+                (o.filas, o.espaco, o.abre) = (r.ordem.filas, r.ordem.espaco, r.ordem.abre);
             }
             if r.num >= comp.num_interrompe {
                 o.giro = r.ordem.giro;
@@ -152,7 +159,7 @@ impl Batalha {
         if !self.mensageiros.iter().any(|m| m.companhia as usize == c && m.estado == Viagem::ACaminho) {
             let comp = &mut self.companhias[c];
             let u = *comp.ultima();
-            (comp.mandada.filas, comp.mandada.espaco) = (u.filas, u.espaco);
+            (comp.mandada.filas, comp.mandada.espaco, comp.mandada.abre) = (u.filas, u.espaco, u.abre);
         }
     }
 
@@ -180,11 +187,11 @@ impl Batalha {
             let (dx, dy) = (self.x[alvo] - self.x[g], self.y[alvo] - self.y[g]);
             let d = (dx * dx + dy * dy).sqrt();
             self.toques.push(Toque { chega: self.tempo() + d / SOM, companhia: c as u16, recado, de_x: self.x[g], de_y: self.y[g] });
-            self.avisar(format!("companhia {}: corneta tocada", c + 1));
+            self.avisar_de(c, "corneta tocada");
             Ok("corneta")
         } else {
             self.mensageiros.push(Mensageiro { x: self.x[g], y: self.y[g], companhia: c as u16, recado, estado: Viagem::ACaminho });
-            self.avisar(format!("companhia {}: mensageiro saiu", c + 1));
+            self.avisar_de(c, "mensageiro saiu");
             Ok("mensageiro")
         }
     }
@@ -212,7 +219,7 @@ impl Batalha {
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 self.companhias[c].estandarte = novo.map_or(NENHUM, |(i, _)| i as u32);
                 if novo.is_none() && self.companhias[c].lado == 0 {
-                    self.avisar(format!("companhia {}: perdeu o estandarte", c + 1));
+                    self.avisar_de(c, "perdeu o estandarte");
                 }
             }
         }
@@ -256,7 +263,7 @@ impl Batalha {
                 true => "ninguém ouviu a corneta (barulho, ou quem devia ouvir caiu)".to_string(),
                 false => format!("corneta ouvida por {}", quem.join(", ")),
             };
-            self.avisar(format!("companhia {}: {texto}", c + 1));
+            self.avisar_de(c, &texto);
             false
         });
         self.toques = toques;
@@ -300,7 +307,7 @@ impl Batalha {
                     }
                 }
                 let contou = contou.len();
-                self.avisar(format!("companhia {}: mensageiro chegou e contou a {contou}", c + 1));
+                self.avisar_de(c, &format!("mensageiro chegou e contou a {contou}"));
                 continue;
             }
             self.mensageiros[m].x += dx / d * V_MENSAGEIRO * crate::DT;
@@ -311,7 +318,7 @@ impl Batalha {
                 if s.unif() < RISCO_MENSAGEIRO * crate::DT {
                     self.mensageiros[m].estado = Viagem::Morto;
                     self.forma_perdida(c);
-                    self.avisar(format!("companhia {}: o mensageiro morreu no caminho", c + 1));
+                    self.avisar_de(c, "o mensageiro morreu no caminho");
                 }
             }
         }

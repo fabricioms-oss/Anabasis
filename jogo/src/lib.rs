@@ -275,6 +275,7 @@ struct App {
     retorno: String,
     avisos_vistos: usize,
     /// Painel desenhado na janela (só no Windows) e se a ajuda está aberta (H).
+    semente: u64,
     letras: Vec<texto::Letra>,
     marca: Vec<u8>,
     ajuda: bool,
@@ -287,7 +288,7 @@ impl App {
             gpu: None,
             proxy,
             espera: Rc::new(RefCell::new(None)),
-            batalha: sim::Batalha::nova_a(HOMENS, SEMENTE, VAO),
+            batalha: partida(SEMENTE),
             acumulado: 0.0,
             ultimo: Instant::now(),
             tempo_sim: 0.0,
@@ -310,6 +311,7 @@ impl App {
             apertou_em: (0.0, 0.0),
             retorno: String::new(),
             avisos_vistos: 0,
+            semente: SEMENTE,
             letras: Vec::new(),
             marca: Vec::new(),
             ajuda: true,
@@ -317,6 +319,20 @@ impl App {
     }
 
     /// Manda uma ordem à companhia escolhida, a partir da última que ela recebeu.
+    /// Muda a largura da companhia escolhida. A da ponta da linha abre só para fora.
+    fn alargar(&mut self, mais: i32) {
+        let larga = self.selecionada.map(|c| {
+            let filas = (self.batalha.companhias[c].mandada.filas as i32 + mais).clamp(10, 20) as u16;
+            self.batalha.ordem_de_largura(c, filas)
+        });
+        self.mandar(|o| {
+            if let Some(l) = larga {
+                *o = l;
+            }
+            if mais > 0 { "alargar a frente" } else { "estreitar a frente" }
+        });
+    }
+
     fn mandar(&mut self, mudar: impl FnOnce(&mut sim::comando::Ordem) -> &'static str) {
         let Some(c) = self.selecionada else {
             self.retorno = "escolha uma companhia azul com um clique".into();
@@ -344,7 +360,9 @@ impl App {
     }
 
     fn recomecar(&mut self) {
-        self.batalha = sim::Batalha::nova_a(HOMENS, SEMENTE, VAO);
+        // Cada partida é outra batalha: outros homens e outro plano do inimigo.
+        self.semente += 1;
+        self.batalha = partida(self.semente);
         self.selecionada = None;
         self.avisos_vistos = 0;
         self.tempo_sim = 0.0;
@@ -560,7 +578,7 @@ const MODOS: [&str; 5] = [
 
 /// Comandos mostrados na janela do Windows (H abre e fecha). Só letras do Latin-1.
 #[cfg(not(target_arch = "wasm32"))]
-const COMANDOS: [&str; 16] = [
+const COMANDOS: [&str; 17] = [
     "Você é o general azul. Clique numa companhia.",
     "",
     "1  avançar            2  parar",
@@ -572,6 +590,7 @@ const COMANDOS: [&str; 16] = [
     "1, 2, 3 e 9 vão por corneta.",
     "4 a 8 vão por mensageiro (ponto amarelo).",
     "Quadrado escuro na tropa: estandarte.",
+    "Alargar a ponta cria outra companhia ao lado.",
     "",
     "T  tempo 1×, 2×, 4×   R  recomeçar",
     "P  pressão  M  medo  S  sangue  D  ânimo",
@@ -736,14 +755,8 @@ impl ApplicationHandler<()> for App {
                             (o.giro, o.empurra) = (-std::f32::consts::FRAC_PI_4, false);
                             "girar a ala para a direita"
                         }),
-                        "6" => self.mandar(|o| {
-                            o.filas += 4;
-                            "alargar a frente"
-                        }),
-                        "7" => self.mandar(|o| {
-                            o.filas = o.filas.saturating_sub(4).max(4);
-                            "estreitar a frente"
-                        }),
+                        "6" => self.alargar(10),
+                        "7" => self.alargar(-10),
                         "8" => self.mandar(|o| {
                             o.espaco = if o.espaco > 1.0 {
                                 sim::comando::ESPACO_DENSO
@@ -799,6 +812,13 @@ pub fn rodar() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn inicio() {
     rodar();
+}
+
+/// A batalha do jogo, com o general vermelho comandando sozinho.
+fn partida(semente: u64) -> sim::Batalha {
+    let mut b = sim::Batalha::nova_a(HOMENS, semente, VAO);
+    b.comandar_sozinho(1);
+    b
 }
 
 /// Companhia do homem azul firme mais perto do ponto (até 20 m). O general não tem companhia.
