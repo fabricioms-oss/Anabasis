@@ -412,7 +412,8 @@ impl App {
                     | (marca[i] as u32) << 11
                     | ((self.selecionada.is_some() && b.companhia[i] as usize == self.selecionada.unwrap_or(0)) as u32) << 10,
                 carga: b.carga_peito[i],
-                medo: b.medo[i],
+                // O modo D reaproveita o desenho do medo para mostrar o desgaste.
+                medo: if self.modo == 4 { b.desgaste[i] } else { b.medo[i] },
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
             });
         }
@@ -426,7 +427,7 @@ impl App {
             self.inst.push(Inst { pos: [m.x, m.y], dir: [0.0, 1.0], estado: lado | 3 << 8, carga: 0.0, medo: 0.0, sangue: 0.0 });
         }
         let (w, h) = self.tela();
-        let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: self.modo, _p: [0, 0] };
+        let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: if self.modo == 4 { 2 } else { self.modo }, _p: [0, 0] };
         let t = Instant::now();
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.desenhar(&cam, &self.inst, &self.letras);
@@ -458,7 +459,16 @@ impl App {
                         Some(_) => "segundo",
                         None => "sem comando",
                     };
-                    format!("companhia {}: {chefe}, {} firmes, {sabem} sabem a última ordem que chegou{}", c + 1, homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
+                    // O ânimo pelo medo e pelo desgaste médios: é o que um general lê de longe.
+                    let n = homens.len().max(1) as f32;
+                    let abalo = homens.iter().map(|&i| b.medo[i].max(b.desgaste[i])).sum::<f32>() / n;
+                    let animo = match abalo {
+                        a if a < 0.15 => "inteiro",
+                        a if a < 0.3 => "gasto",
+                        a if a < 0.45 => "abalado",
+                        _ => "por um fio",
+                    };
+                    format!("companhia {}: {chefe}, ânimo {animo}, {} firmes, {sabem} sabem a última ordem que chegou{}", c + 1, homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
                 }
                 None => "nenhuma companhia escolhida".into(),
             };
@@ -521,7 +531,7 @@ impl App {
                 "Anabasis {VERSAO} · {placa}\n\
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo} · companhias sem comando {sem_comando} de {companhias}\n\
                  {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
-                 roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar\n\
+                 roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · D: ânimo · R: recomeçar\n\
                  você é o general azul · clique: escolher companhia · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não\n\
                  {escolha} · {} · {}",
                 self.tempo_sim,
@@ -540,11 +550,12 @@ impl App {
     }
 }
 
-const MODOS: [&str; 4] = [
+const MODOS: [&str; 5] = [
     "lado e condição (amarelo: fugindo; claro: recuando; branco: capitão, segundo e general)",
     "pressão no peito",
     "medo",
     "sangue perdido",
+    "desgaste do ânimo (azul: inteiro; amarelo: gasto; vermelho: acabado)",
 ];
 
 /// Comandos mostrados na janela do Windows (H abre e fecha). Só letras do Latin-1.
@@ -563,7 +574,7 @@ const COMANDOS: [&str; 16] = [
     "Quadrado escuro na tropa: estandarte.",
     "",
     "T  tempo 1×, 2×, 4×   R  recomeçar",
-    "P  pressão  M  medo  S  sangue",
+    "P  pressão  M  medo  S  sangue  D  ânimo",
     "Roda: zoom   Arrastar: mover",
     "H  esconder os comandos",
 ];
@@ -573,7 +584,7 @@ pub const AJUDA: &str = "Anabasis: você é o general azul. Clique numa companhi
 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° para a esquerda/direita · 6/7 alargar/estreitar a frente\n\
 8 espaço entre homens (denso, cerrado, aberto) · 9 perseguir sim/não · T tempo 1×/2×/4×\n\
 Ordem simples vai por corneta; ordem de forma vai por mensageiro (ponto amarelo). No barulho da luta, ninguém ouve.\n\
-Roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · R: recomeçar. Os avisos das ordens aparecem aqui.";
+Roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · D: ânimo · R: recomeçar. Os avisos das ordens aparecem aqui.";
 
 /// Escreve o painel da página (navegador) ou o título da janela (Windows).
 fn mostrar(janela: Option<&Window>, texto: &str, titulo: &str) {
@@ -700,6 +711,7 @@ impl ApplicationHandler<()> for App {
                 if let Key::Character(c) = &event.logical_key {
                     match c.as_str() {
                         "r" | "R" => self.recomecar(),
+                        "d" | "D" => self.modo = if self.modo == 4 { 0 } else { 4 },
                         "h" | "H" => self.ajuda = !self.ajuda,
                         "p" | "P" => self.modo = if self.modo == 1 { 0 } else { 1 },
                         "m" | "M" => self.modo = if self.modo == 2 { 0 } else { 2 },

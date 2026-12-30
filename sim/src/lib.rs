@@ -108,6 +108,8 @@ pub struct Batalha {
     tempo_livre: Vec<f32>,
     /// Medo de 0 a 1 e se está fugindo (1c).
     pub medo: Vec<f32>,
+    /// Desgaste do ânimo, 0 a 1: o que a batalha já tirou dele (`mente.rs`).
+    pub desgaste: Vec<f32>,
     pub fuga: Vec<u8>,
     /// Já fugiu alguma vez nesta batalha.
     pub fugiu: Vec<bool>,
@@ -235,6 +237,7 @@ impl Batalha {
             &mut self.deseq,
             &mut self.tempo_livre,
             &mut self.medo,
+            &mut self.desgaste,
             &mut self.cansaco,
             &mut self.uso_perna,
         ] {
@@ -494,6 +497,7 @@ impl Batalha {
             self.esforco[i] = p.esforco;
             self.empurra[i] = p.empurra;
             self.medo[i] = p.medo;
+            self.desgaste[i] = p.desgaste;
             self.fuga[i] = p.fuga;
             self.fugiu[i] |= p.fuga != 0;
             self.recuo[i] = p.recuo;
@@ -1002,7 +1006,7 @@ impl Batalha {
             h ^= b as u64;
             h = h.wrapping_mul(0x0100_0000_01b3);
         };
-        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar, &self.medo, &self.cansaco, &self.sangue_perdido] {
+        for v in [&self.x, &self.y, &self.vx, &self.vy, &self.fx, &self.fy, &self.w, &self.falta_ar, &self.medo, &self.desgaste, &self.cansaco, &self.sangue_perdido] {
             for f in v.iter() {
                 for b in f.to_bits().to_le_bytes() {
                     mistura(b);
@@ -1687,6 +1691,8 @@ pub struct Resultado {
 pub const QUEBRA: f32 = 0.4;
 
 /// Roda até um lado quebrar e mais 30 s (a fuga e a perseguição), ou até `max_s`.
+pub const DEPOIS_DA_QUEBRA: f32 = 120.0;
+
 pub fn medir_batalha(mut b: Batalha, max_s: f32) -> Resultado {
     let homens = {
         let mut h = [0usize; 2];
@@ -1747,7 +1753,7 @@ pub fn medir_batalha(mut b: Batalha, max_s: f32) -> Resultado {
                     if (f[l] as f32) < QUEBRA * homens[l] as f32 {
                         quebrou = Some(l as u8);
                         t_quebra = t;
-                        fim = (t + 30.0).min(max_s);
+                        fim = t + DEPOIS_DA_QUEBRA;
                         break;
                     }
                 }

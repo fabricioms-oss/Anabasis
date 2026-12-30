@@ -181,16 +181,35 @@ fn main() {
         return;
     }
 
-    if args.iter().any(|a| a == "--bateria") {
+    if args.iter().any(|a| a == "--partida") {
+        // A batalha do jogo (20 mil, 100 m entre as linhas), sem nenhuma ordem, até quebrar ou 90 min.
+        let r = sim::medir_batalha(sim::Batalha::nova_a(20000, 1415, 100.0), 5400.0);
+        println!(
+            "partida 20 mil | vence={:?} quebra_s={:.0} | mortos {:?} (na fuga {:?}) firmes {:?} | fugindo -10s/0/+10s {:?}",
+            r.vencedor, r.t_quebra, r.mortos, r.mortos_na_fuga, r.firmes, r.fuga_antes_na_depois
+        );
+        return;
+    }
+
+    if args.iter().any(|a| a == "--bateria" || a == "--animo") {
         type Caso = (&'static str, usize, usize, usize, usize, std::ops::RangeInclusive<u64>);
-        let casos: [Caso; 3] = [
+        let animo = args.iter().any(|a| a == "--animo");
+        let casos: [Caso; 3] = if animo {
+            [
+                ("neutro 60x20 contra 60x20", 60, 20, 60, 20, 1..=6),
+                ("fundo 60x40 contra raso 60x10", 60, 40, 60, 10, 1..=4),
+                ("mesmo número: fundo 40x30 contra largo 120x10", 40, 30, 120, 10, 1..=4),
+            ]
+        } else {
+            [
             ("neutro 100x30 contra 100x30", 100, 30, 100, 30, 1..=8),
             ("fundo 100x40 contra raso 100x10", 100, 40, 100, 10, 1..=4),
             ("mesmo número: fundo 50x40 contra largo 200x10", 50, 40, 200, 10, 1..=4),
-        ];
+            ]
+        };
         // `--ate S` muda a duração máxima (240 s); `--sementes N` corta o número de sementes por caso.
         let numero = |nome: &str| args.iter().position(|a| a == nome).and_then(|i| args.get(i + 1)?.parse::<u64>().ok());
-        let ate = numero("--ate").unwrap_or(240) as f32;
+        let ate = numero("--ate").unwrap_or(if animo { 5400 } else { 240 }) as f32;
         let corte = numero("--sementes").unwrap_or(u64::MAX);
         for (nome, la, fa, lb, fb, sementes) in casos {
             for semente in sementes.filter(|&s| s <= corte) {

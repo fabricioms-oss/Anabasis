@@ -62,6 +62,15 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.
 5. Memória, trauma e o depois da batalha.
 
+## Caminho até algo próximo do Total War
+Pedido do Fabricio em 29/12/2026. Estimativa: uma a duas semanas no ritmo atual. A ordem é proposta; cada fase espera o "sim".
+1. Batalha que termina: desgaste do ânimo (feita).
+2. Inimigo que comanda: general vermelho que reage, manobra e usa reservas (item 9).
+3. Comando com o mouse: várias companhias, arrastar no chão onde e com que frente formar.
+4. Tipos de tropa: arqueiros, cavalaria, infantarias diferentes por lado. Pede a época (item 18).
+5. 3D: câmera inclinada, soldados com corpo, escudo e lança, terreno com morros.
+6. Acabamento: som, tela inicial, escolha da batalha, resultado no fim.
+
 ## Pendências
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
 
@@ -73,7 +82,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 
 **Etapa 2**
 5. 2e: Fabricio jogar e apontar o que está errado.
-6. 1c: ninguém quebra, nem em 30 min de luta com 18% de mortos: falta o desgaste do ânimo ao longo da batalha (medo e cansaço de longo prazo, perdas da companhia, flanco). Sem isso a batalha não termina. 2b: girar uma companhia encaixada na linha a desmancha.
+6. 2b: girar uma companhia encaixada na linha a desmancha. 1c: o vencido morre pouco na fuga e muitos caídos sufocam na luta longa.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
 9. 2a: general vermelho que comande; hoje só vale a ordem inicial.

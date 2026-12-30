@@ -61,6 +61,37 @@ pub const PESO_SOZINHO: f32 = 0.3;
 /// Gálias (2.25), com os centuriões da coorte mortos e o porta-estandarte caído, os de trás começam a
 /// sair da luta. Estimativa.
 pub const PESO_SEM_CHEFE: f32 = 0.3;
+/// Inimigo firme ao lado ou atrás, a menos de 3 m: ataques de flanco e de costas são o que mais quebra a
+/// tropa. Estimativa.
+pub const PESO_FLANCO: f32 = 0.5;
+
+/// Conta como flanco o inimigo a mais de cerca de 78° da frente (cosseno 0,2).
+pub const COS_FLANCO: f32 = 0.2;
+
+// ---------- Desgaste do ânimo ----------
+//
+// O medo passa em segundos; o desgaste (0 a 1) é o que a batalha deixa no homem e quase não volta. As
+// lutas antigas duravam uma hora ou mais, com poucas baixas, até um lado ceder (Sabin 2000); entre tropas
+// de ânimo parecido vencia a menos cansada (Ardant du Picq), que também explica as linhas de reserva
+// romanas: quem espera longe da frente não gasta o ânimo. O desgaste soma medo; a quebra continua
+// nascendo em cada homem e passando aos vizinhos. As fontes dão a duração e as causas, não as taxas: as
+// taxas são estimativas, ajustadas pela bancada `--animo`.
+
+/// Por segundo, com inimigo firme a menos de 3 m à frente.
+pub const GASTA_CONTATO: f32 = 1.0 / 6000.0;
+/// Por segundo, com inimigo em pé à vista (15 m).
+pub const GASTA_VISTA: f32 = 1.0 / 18000.0;
+/// Por segundo, vezes a fração dos companheiros à vista que estão no chão.
+pub const GASTA_QUEDA: f32 = 1.0 / 2250.0;
+/// Por segundo, com inimigo firme ao lado ou atrás.
+pub const GASTA_FLANCO: f32 = 1.0 / 180.0;
+/// Por segundo, vezes a dor.
+pub const GASTA_DOR: f32 = 1.0 / 3000.0;
+/// Sem inimigo à vista, volta com este tempo, s.
+pub const REFAZ_ANIMO_S: f32 = 2400.0;
+/// Desgaste 1 soma isto à ameaça.
+pub const PESO_DESGASTE: f32 = 1.5;
+
 /// Cada amigo em pé a menos de 1,5 m tira isto do medo (até 3 amigos). Estimativa.
 pub const ALIVIO_AMIGO: f32 = 0.12;
 
@@ -131,6 +162,7 @@ pub(crate) struct Pensamento {
     pub esforco: f32,
     pub empurra: bool,
     pub medo: f32,
+    pub desgaste: f32,
     pub fuga: u8,
     pub quer_golpe: bool,
     pub mira_x: f32,
@@ -291,6 +323,7 @@ impl Batalha {
                 esforco: self.esforco[i],
                 empurra: self.empurra[i],
                 medo: self.medo[i],
+            desgaste: self.desgaste[i],
                 fuga: self.fuga[i],
                 quer_golpe: self.quer_golpe[i],
                 mira_x: self.mira_x[i],
@@ -305,6 +338,7 @@ impl Batalha {
             esforco: 0.0,
             empurra: false,
             medo: self.medo[i],
+            desgaste: self.desgaste[i],
             fuga: self.fuga[i],
             quer_golpe: false,
             mira_x: 0.0,
@@ -386,6 +420,7 @@ impl Batalha {
 
         // Inimigo mais perto à frente (só procura quando há inimigo à vista).
         let mut dist_inimigo = f32::MAX;
+        let mut flanco = false;
         let alcance = crate::combate::alcance(self.fichas[i].equipamento.lanca_m);
         let mut mira: Option<(f32, f32, f32)> = None;
         let mut perseguido: Option<(f32, f32, f32)> = None;
@@ -406,6 +441,7 @@ impl Batalha {
                     if d > 1e-3 && firme.is_none_or(|(_, _, m)| d < m) {
                         firme = Some((dx / d, dy / d, d));
                     }
+                    flanco |= d < DIST_FREIO && dx * ux + dy * uy < COS_FLANCO * d;
                     if dx * ux + dy * uy > 0.0 {
                         dist_inimigo = dist_inimigo.min(d);
                     }
@@ -444,6 +480,17 @@ impl Batalha {
             }
         });
 
+        // Desgaste: cresce com o que ele vive na luta; a coragem segura uma parte.
+        let gasto = if dist_inimigo < DIST_FREIO { GASTA_CONTATO } else { 0.0 }
+            + if deles.em_pe > deles.fugindo { GASTA_VISTA } else { 0.0 }
+            + if flanco { GASTA_FLANCO } else { 0.0 }
+            + GASTA_QUEDA * (meus.caidos as f32 / vistos)
+            + GASTA_DOR * self.dor[i];
+        p.desgaste = (p.desgaste + gasto * (1.3 - f.coragem) * DT_PENSAR).min(1.0);
+        if deles.em_pe == 0 {
+            p.desgaste -= p.desgaste * (DT_PENSAR / REFAZ_ANIMO_S);
+        }
+
         // Medo: alvo pelas ameaças, puxado pela coragem; alívio dos amigos.
         // Ser empurrado para trás: só o recuo que ele não quis (velocidade além da desejada, para trás).
         let recuo = (-((self.vx[i] - self.alvo_vx[i]) * self.fx[i] + (self.vy[i] - self.alvo_vy[i]) * self.fy[i])).max(0.0);
@@ -454,6 +501,8 @@ impl Batalha {
             + PESO_QUEDA * (meus.caidos as f32 / vistos)
             + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
             + PESO_RECUO * recuo
+            + if flanco { PESO_FLANCO } else { 0.0 }
+            + PESO_DESGASTE * p.desgaste
             + if meus.em_pe < 5 { PESO_SOZINHO } else { 0.0 }
             + if self.companhia[i] != u16::MAX && self.comandante(self.companhia[i] as usize).is_none() {
                 PESO_SEM_CHEFE
