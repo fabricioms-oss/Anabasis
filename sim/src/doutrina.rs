@@ -146,7 +146,7 @@ impl Batalha {
             self.ordenar(c, o)?;
         }
         for &c in &sai {
-            let o = Ordem { v: -V_SAIDA, esforco: 0.6, anda: ATRAS_DA_LINHA + 24.0, ..base(self, c) };
+            let o = Ordem { v: -V_SAIDA, esforco: 0.6, anda: ATRAS_DA_LINHA - 3.0, ..base(self, c) };
             self.ordenar(c, o)?;
             let recado = self.toques.last().expect("toque").recado.clone();
             // As duas companhias que entram mais perto dela repetem o toque.

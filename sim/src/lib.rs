@@ -674,7 +674,8 @@ impl Batalha {
         let a = 0.5 * self.olha[i];
         let (fx, fy) = (comp.fx - a * comp.fy, comp.fy + a * comp.fx);
         let m = (fx * fx + fy * fy).sqrt();
-        (vd < 0.3 || ux * comp.fx + uy * comp.fy < 0.0).then_some((fx / m, fy / m))
+        // Passo curto para se ajeitar é dado de frente para o inimigo, sem virar o corpo.
+        (vd < 0.75 || self.recuo[i] != 0 || ux * comp.fx + uy * comp.fy < 0.0).then_some((fx / m, fy / m))
     }
 
     fn calcular(&self, i: usize, sub: u32) -> Novo {
@@ -920,9 +921,10 @@ impl Batalha {
         // Giro: virar para onde quer andar; quem recua continua de frente para o inimigo.
         let (ox, oy) = (self.ordem_vx[i], self.ordem_vy[i]);
         let vo = (ox * ox + oy * oy).sqrt();
-        let (ux, uy, vira) = if self.recuo[i] != 0 && vd > 1e-6 {
+        let na_companhia = self.companhia[i] != u16::MAX;
+        let (ux, uy, vira) = if self.recuo[i] != 0 && vd > 1e-6 && !na_companhia {
             (-ux, -uy, true) // recua de costas: a frente fica contra quem ele deixa
-        } else if self.recuo[i] != 0 && vo > 1e-6 {
+        } else if self.recuo[i] != 0 && vo > 1e-6 && !na_companhia {
             (ox / vo, oy / vo, true)
         } else if let Some((cfx, cfy)) = self.frente_parado(i, ux, uy, vd) {
             (cfx, cfy, true)

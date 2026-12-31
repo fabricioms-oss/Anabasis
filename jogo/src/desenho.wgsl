@@ -163,8 +163,12 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
         lado_cor = vec3<f32>(0.15, 0.85, 0.30);
     }
     let sombra = select(1.0, 0.5, morto);
+    // Variação própria de cada homem, de -1 a 1: tom do linho, abertura do braço, ângulo da arma e do escudo.
+    let varia = f32((i.estado >> 20u) & 255u) / 127.5 - 1.0;
+    let varia2 = fract(varia * 7.3) * 2.0 - 1.0;
     // Linho tingido pela cor de lado e estado; nos modos de leitura, a cor do modo inteira.
     var tunica = select(mix(vec3<f32>(0.72, 0.66, 0.54), cor, tinge), cor, cam.modo != 0u);
+    tunica = tunica * (1.0 + 0.14 * varia);
     if (morto) {
         tunica = mix(tunica, lado_cor, 0.3) * 0.6;
     }
@@ -198,16 +202,17 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
         f = sobre(f, sd_elipse(p - vec2<f32>(-passo * manca, -0.10), vec2<f32>(0.14, 0.055)), madeira, px);
         let pronto = i.aux.y >= 0.0;
         let golpe = max(i.aux.y, 0.0);
-        let mao = vec2<f32>(0.22 + 0.42 * golpe, 0.27 - 0.10 * golpe);
+        let mao = vec2<f32>(0.22 + 0.42 * golpe, 0.27 + 0.05 * varia2 - 0.10 * golpe);
+        let abre = 0.16 * varia * (1.0 - golpe);
         // Braço da arma e arma. Longe da luta a lança fica em pé: de cima, só a ponta.
         f = sobre(f, sd_segmento(p, vec2<f32>(0.0, 0.21), mao, 0.055), pele, px);
         if (espada) {
             if (pronto) {
-                f = sobre(f, sd_segmento(p, mao, mao + vec2<f32>(0.62, -0.04), 0.024), ferro, px);
+                f = sobre(f, sd_segmento(p, mao, mao + vec2<f32>(0.62, -0.04 + 0.62 * abre * 2.0), 0.024), ferro, px);
             }
         } else if (pronto) {
-            f = sobre(f, sd_segmento(p, mao - vec2<f32>(0.95, 0.0), mao + vec2<f32>(1.22, -0.04), 0.018), madeira, px);
-            f = sobre(f, sd_segmento(p, mao + vec2<f32>(1.12, -0.036), mao + vec2<f32>(1.32, -0.043), 0.028), ferro, px);
+            f = sobre(f, sd_segmento(p, mao - vec2<f32>(0.95, 0.95 * abre), mao + vec2<f32>(1.22, 1.22 * abre), 0.018), madeira, px);
+            f = sobre(f, sd_segmento(p, mao + vec2<f32>(1.12, 1.12 * abre), mao + vec2<f32>(1.32, 1.32 * abre), 0.028), ferro, px);
         } else {
             f = sobre(f, length(p - mao) - 0.035, ferro, px);
         }
@@ -217,10 +222,14 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
             f = sobre(f, sd_elipse(p, vec2<f32>(0.11, 0.15)), mix(tunica, ferro * 0.7, 1.05 - tinge), px);
         }
         if (ferido) {
-            f = sobre(f, sd_elipse(p - vec2<f32>(0.05, 0.13), vec2<f32>(0.07, 0.08)), vec3<f32>(0.42, 0.02, 0.02), px);
+            // Na região da pior ferida: cabeça, tronco, braço direito, esquerdo, perna direita, esquerda.
+            var onde = array<vec2<f32>, 6>(vec2<f32>(0.10, 0.05), vec2<f32>(0.08, 0.0), vec2<f32>(0.03, 0.22),
+                vec2<f32>(0.03, -0.22), vec2<f32>(0.17, 0.10), vec2<f32>(0.17, -0.10));
+            f = sobre(f, sd_elipse(p - onde[min((i.estado >> 16u) & 15u, 5u)], vec2<f32>(0.06, 0.07)), vec3<f32>(0.42, 0.02, 0.02), px);
         }
         // Escudo no braço esquerdo, visto de cima: o scutum é largo e curvo, o redondo é um arco mais aberto.
-        let e = p - vec2<f32>(0.30, -0.10);
+        let e0 = p - vec2<f32>(0.30, -0.10);
+        let e = vec2<f32>(e0.x + e0.y * 0.22 * varia2, e0.y - e0.x * 0.22 * varia2);
         if (romano) {
             let arco = abs(length(e - vec2<f32>(-0.42, 0.0)) - 0.45) - 0.032;
             f = sobre(f, max(arco, max(abs(e.y) - 0.37, -0.25 - e.x)), lado_cor, px);
@@ -235,7 +244,7 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
         let s = sin(i.aux.z);
         let q0 = p - vec2<f32>(0.04, 0.0);
         let q = vec2<f32>(q0.x * c - q0.y * s, q0.x * s + q0.y * c);
-        f = sobre(f, sd_elipse(q - vec2<f32>(0.07, 0.0), vec2<f32>(0.06, 0.05)), pele, px);
+        f = sobre(f, sd_elipse(q - vec2<f32>(0.10, 0.0), vec2<f32>(0.055, 0.05)), pele, px);
         f = sobre(f, sd_elipse(q, vec2<f32>(0.115, 0.095)), bronze, px);
         if (romano) {
             f = sobre(f, sd_segmento(q, vec2<f32>(-0.08, 0.0), vec2<f32>(0.05, 0.0), 0.022), select(vec3<f32>(0.12, 0.08, 0.10), vec3<f32>(0.92, 0.92, 0.90), posto == 1u), px);

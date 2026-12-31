@@ -36,7 +36,7 @@ struct Inst {
     /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando,
     /// bits 8-9 posto (0 soldado, 1 capitão ou segundo, 2 general, 3 mensageiro), bit 10 companhia
     /// escolhida, bit 11 estandarte, bit 12 corneteiro,
-    /// bits 13-15 tropa (`sim::cenario`).
+    /// bits 13-15 tropa (`sim::cenario`), bits 16-19 região da pior ferida, bits 20-27 variação do homem.
     estado: u32,
     carga: f32,
     medo: f32,
@@ -493,7 +493,8 @@ impl App {
             // Um passo de cada perna a cada 1,4 m; rastejando, a cada 0,7 m.
             self.fase[i] = (self.fase[i] + anda * if b.postura[i] == 0 { 4.5 } else { 9.0 }) % std::f32::consts::TAU;
         }
-        for i in 0..b.homens() {
+        // Primeiro os caídos, depois quem está em pé, por cima.
+        for i in (0..b.homens()).filter(|&i| b.postura[i] != 0).chain((0..b.homens()).filter(|&i| b.postura[i] == 0)) {
             self.inst.push(Inst {
                 pos: [b.x[i], b.y[i]],
                 dir: [b.fx[i], b.fy[i]],
@@ -506,6 +507,8 @@ impl App {
                     | (b.posto[i] as u32) << 8
                     | (marca[i] as u32) << 11
                     | (b.tropa[i] as u32) << 13
+                    | pior_ferida(&b.ferida[i]) << 16
+                    | ((i as u32).wrapping_mul(2654435761) >> 24) << 20
                     | (verde.get(b.companhia[i] as usize).copied().unwrap_or(false) as u32) << 10,
                 carga: b.carga_peito[i],
                 // O modo D reaproveita o desenho do medo para mostrar o desgaste.
@@ -516,7 +519,10 @@ impl App {
         }
         // Estandartes por cima, para se verem de longe.
         for comp in b.companhias.iter().filter(|c| c.estandarte != sim::comando::NENHUM) {
-            self.inst.push(self.inst[comp.estandarte as usize]);
+            let k = comp.estandarte as usize;
+            if let Some(&n) = self.inst.iter().find(|n| n.pos == [b.x[k], b.y[k]]) {
+                self.inst.push(n);
+            }
         }
         // Mensageiros a caminho, desenhados como homens de posto 3.
         for m in b.mensageiros.iter().filter(|m| m.estado == sim::sinal::Viagem::ACaminho) {
@@ -906,6 +912,11 @@ pub fn rodar() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn inicio() {
     rodar();
+}
+
+/// Região da pior ferida (cabeça, tronco, braços, pernas), para a mancha de sangue ficar no lugar dela.
+fn pior_ferida(f: &[f32]) -> u32 {
+    (0..f.len()).max_by(|&a, &b| f[a].total_cmp(&f[b])).unwrap_or(0) as u32
 }
 
 /// A batalha do jogo, com o general vermelho comandando sozinho.

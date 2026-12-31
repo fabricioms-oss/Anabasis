@@ -46,7 +46,7 @@ pub const PESO_PRESSAO: f32 = 0.3;
 /// contágio, somando o efeito de cada um que mostra medo (Cornes, Frank e Dorso 2018). Valor ajustado no
 /// teste de contágio (1d.0): com 2,0 a disciplina quase não fazia diferença; com 4,0 até os muito
 /// disciplinados debandavam.
-pub const PESO_FUGA_PERTO: f32 = 3.0;
+pub const PESO_FUGA_PERTO: f32 = 1.8;
 /// Quem foge e não é da companhia dele pesa menos; e a fração conta sobre pelo menos estes vizinhos, para
 /// um homem só, correndo ao lado de quem tem pouca gente perto, não valer por todos. Estimativas.
 pub const ESTRANHO: f32 = 0.35;
@@ -114,6 +114,12 @@ pub const CORAGEM_M: f32 = 0.5;
 pub const MEDO_M: f32 = 1.2;
 pub const OLHA_RAD: f32 = 1.2;
 
+/// Espaço que cada um tenta manter até o companheiro, em fração do espaço da ordem; quanto disso corrige
+/// por segundo e a que velocidade, m/s. O romano precisa de lugar para mover a espada (Políbio 18.30).
+/// Números: estimativa.
+pub const ESPACO_PROPRIO: f32 = 0.85;
+pub const K_ESPACO: f32 = 1.5;
+pub const V_ESPACO: f32 = 0.4;
 /// Até onde se afasta da companhia para perseguir, m, com disciplina 0,5. Curto: os vencedores de Mantineia
 /// perseguiram pouco (Tucídides 5.73). Estimativa.
 pub const PERSEGUE_M: f32 = 60.0;
@@ -405,6 +411,8 @@ impl Batalha {
         // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
         let mut contagio = 0.0f32;
+        // Espaço próprio: para onde se afastar de quem está perto demais.
+        let (mut folga_x, mut folga_y) = (0.0f32, 0.0f32);
         let mut frente_recua = false;
         let mut tem_frente = false;
         // Quanto o companheiro da frente deixa andar: velocidade dele mais a folga até a distância da ordem.
@@ -418,6 +426,12 @@ impl Batalha {
             let (dx, dy) = self.rel(i, j);
             if dx * dx + dy * dy < RAIO_PERTO * RAIO_PERTO {
                 companheiros += 1;
+                let d = (dx * dx + dy * dy).sqrt();
+                let quer = ESPACO_PROPRIO * espaco;
+                if d > 1e-3 && d < quer {
+                    folga_x += dx / d * (quer - d);
+                    folga_y += dy / d * (quer - d);
+                }
                 if self.companhia[j] == self.companhia[i] && self.ordem_versao[j] > palavra.0 {
                     palavra = (self.ordem_versao[j], dx * dx + dy * dy);
                 }
@@ -637,7 +651,21 @@ impl Batalha {
         if v_ordem < 0.0 {
             p.recuo = 0;
         }
+        // Cada um procura espaço para usar a arma, em vez de ficar colado na fila.
+        let (folga_x, folga_y) = {
+            let m = (folga_x * folga_x + folga_y * folga_y).sqrt() * K_ESPACO;
+            let k = if empurra_ordem || da_companhia.is_none() || caido_perto && caido_atras {
+                0.0
+            } else if m > V_ESPACO {
+                K_ESPACO * V_ESPACO / m
+            } else {
+                K_ESPACO
+            };
+            (folga_x * k, folga_y * k)
+        };
         if p.recuo != 0 {
+            p.alvo_vx = folga_x;
+            p.alvo_vy = folga_y;
             // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
             if em_contato {
                 // De costas, pisa com cuidado se há caído atrás.
@@ -705,6 +733,8 @@ impl Batalha {
                 p.olha = vira;
             }
         }
+        p.alvo_vx += folga_x;
+        p.alvo_vy += folga_y;
         // Perna ferida: manca.
         let perna = self.perna_ferida(i);
         p.alvo_vx *= 1.0 - perna;
