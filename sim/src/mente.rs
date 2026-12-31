@@ -648,7 +648,6 @@ impl Batalha {
 
         frente_recua &= firme.is_some();
         // Pulso de luta: recua para fora do alcance, descansa e volta.
-        let ao_alcance = dist_frente < alcance_dele.max(alcance);
         let em_contato = dist_frente < alcance_dele.max(alcance) + FOLGA_PAUSA;
         let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
         let descansado =
@@ -678,7 +677,7 @@ impl Batalha {
             p.alvo_vx = folga_x;
             p.alvo_vy = folga_y;
             // Longe do alcance, continua indo de lado para o seu lugar na formação.
-            if !ao_alcance {
+            if dist_frente >= DIST_FREIO {
                 let l = correcao.0 * uy - correcao.1 * ux;
                 p.alvo_vx += uy * l;
                 p.alvo_vy -= ux * l;
@@ -736,12 +735,6 @@ impl Batalha {
             // Saindo da luta por ordem, pode descer para o lugar mesmo com inimigo perto.
             p.alvo_vx += correcao.0;
             p.alvo_vy += correcao.1;
-        }
-        // Fora do alcance das armas, mas perto do inimigo: não volta nem avança, só fecha de lado a linha.
-        if !persegue_agora && da_companhia.is_some() && v_ordem >= 0.0 && dist_frente < DIST_FREIO && !ao_alcance {
-            let l = correcao.0 * uy - correcao.1 * ux;
-            p.alvo_vx += uy * l;
-            p.alvo_vy -= ux * l;
         }
         // Quem está longe da luta não é estátua: muda o peso de perna, desalinha, olha em volta, e o medo ou
         // a coragem o afastam ou aproximam da frente. Cada um no seu tempo.
