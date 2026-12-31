@@ -21,6 +21,14 @@ Os documentos iniciais (`PLANO.md`, `AGENTS.md` e as regras, princípios, decis�
 
 Pode editar só `PLANO.md`, `AGENTS.md` e `CLAUDE.md`. Não mudar por conta própria: decisões e princípios de Fabricio, regras de trabalho, medidas registradas (número medido não se reescreve). Se um deles parecer errado, perguntar. Reordenar etapas também é decisão dele: propor.
 
+## Conferir uma entrega pela tela
+Quem programou não aprova o próprio trabalho: você tenta reprovar.
+1. Leia em `PLANO.md` o que deveria aparecer (de longe, de perto, no comando).
+2. Abra com Read as imagens da janela que quem chamou indicar. Descreva o que se vê, não o que o código promete.
+3. Compare com as fontes históricas citadas no `CLAUDE.md` e com os princípios do jogo (homens vivos, nada atravessa nada, nenhum bloco sem motivo).
+4. Tela errada bloqueia a entrega, mesmo com todos os testes passando. Diga: aprovado ou reprovado, e a lista de erros em ordem de gravidade.
+5. Erro que escapou e o Fabricio achou entra em "Erros que passaram", no `PLANO.md`.
+
 ## O que fazer
 1. Separar o que está provado (teste ou medida) do que só está escrito como feito. Interface nunca vista rodando conta como não provada.
 2. Comparar as decisões de Fabricio com o código. Decidido e não feito é pendência, mesmo com a etapa marcada como feita.

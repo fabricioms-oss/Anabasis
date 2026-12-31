@@ -185,6 +185,19 @@ mod testes {
         assert!(firmes(&b, HASTATUS) > 0.6 && firmes(&b, PRINCEPS) > 0.7, "h {} p {}", firmes(&b, HASTATUS), firmes(&b, PRINCEPS));
     }
 
+    /// Um esbarrão não tira o general do campo.
+    #[test]
+    fn general_empurrado_freia() {
+        let mut b = Batalha::punica_de(3, 200.0, 3);
+        let i = (0..b.homens()).find(|&i| b.posto[i] == crate::comando::GENERAL && b.lado[i] == 0).expect("general");
+        b.vy[i] = -2.0;
+        let y = b.y[i];
+        for _ in 0..10 * HZ {
+            b.passo();
+        }
+        assert!((b.y[i] - y).abs() < 2.0, "deslizou {:.1} m", y - b.y[i]);
+    }
+
     /// Perna inutilizada, acordado no chão: rasteja para trás.
     #[test]
     fn ferido_na_perna_rasteja_para_tras() {

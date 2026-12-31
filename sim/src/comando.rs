@@ -248,6 +248,7 @@ impl Batalha {
         let mut soma = std::mem::take(&mut self.soma_companhia);
         soma.clear();
         soma.resize(nc, (0.0, 0.0, 0));
+        let mut meio = [(0.0f64, 0.0f64, 0u32); 2];
         // Companhia em blocos: a referência é o bloco da frente, que não sai do lugar quando ela alarga.
         let mut frente = vec![(0.0f64, 0.0f64, 0u32); nc];
         for i in 0..self.homens() {
@@ -256,6 +257,8 @@ impl Batalha {
                 continue;
             }
             let comp = &self.companhias[c as usize];
+            let m = &mut meio[comp.lado as usize & 1];
+            (m.0, m.1, m.2) = (m.0 + self.x[i] as f64, m.1 + self.y[i] as f64, m.2 + 1);
             let (lx, ly) = comp.lugar(self.lugar[i], comp.ordem());
             let (px, py) = ((self.x[i] - (lx - comp.ox)) as f64, (self.y[i] - (ly - comp.oy)) as f64);
             let s = &mut soma[c as usize];
@@ -267,6 +270,9 @@ impl Batalha {
                 let s = &mut frente[c as usize];
                 (s.0, s.1, s.2) = (s.0 + px, s.1 + py, s.2 + 1);
             }
+        }
+        for (l, m) in meio.iter().enumerate().filter(|(_, m)| m.2 > 0) {
+            self.centro_firme[l] = ((m.0 / m.2 as f64) as f32, (m.1 / m.2 as f64) as f32);
         }
         // O referencial segue a ordem que o comandante conhece; cada ordem nova soma o giro dela ao
         // que falta (andar não apaga o giro); parar e recuar o interrompem.
@@ -315,7 +321,8 @@ impl Batalha {
                     comp.giro_resta = 0.0;
                 }
             }
-            let v = comp.v_agora(&o);
+            // Sem ninguém firme não há companhia para andar.
+            let v = if n > 0 { comp.v_agora(&o) } else { 0.0 };
             comp.ox += comp.fx * v * DT;
             comp.oy += comp.fy * v * DT;
         }
@@ -539,7 +546,8 @@ impl Batalha {
         f.nome = format!("General {}", f.nome);
         f.tracos.coragem = 0.9;
         f.tracos.disciplina = 0.9;
-        self.por(f, 0.0, y, frente, lado, (0.0, 0.0), 0.0, false);
+        // Com esforço: sem ele as pernas não freiam e um esbarrão o faz deslizar para fora do campo.
+        self.por(f, 0.0, y, frente, lado, (0.0, 0.0), 0.5, false);
         *self.fila.last_mut().expect("homem") = u16::MAX;
         *self.posto.last_mut().expect("homem") = GENERAL;
         self.general[lado as usize] = (self.homens() - 1) as u32;

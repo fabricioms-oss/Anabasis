@@ -161,6 +161,8 @@ pub struct Batalha {
     pub olha: Vec<f32>,
     /// Inimigo firme perto: arma em guarda.
     pub alerta: Vec<bool>,
+    /// Meio dos homens firmes de cada lado.
+    centro_firme: [(f32, f32); 2],
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,

@@ -244,7 +244,9 @@ fn main() {
                     );
                 }
                 let abertas = b.companhias.iter().filter(|c| c.ordem().filas == 20).count();
-                println!("{l} | fechadas {abertas}");
+                let max = |v: &[f32]| v.iter().fold(f32::MIN, |a, &x| a.max(x));
+                let min = |v: &[f32]| v.iter().fold(f32::MAX, |a, &x| a.min(x));
+                println!("{l} | fechadas {abertas} | campo {:.0} × {:.0} m", max(&b.x) - min(&b.x), max(&b.y) - min(&b.y));
             }
         }
         return;

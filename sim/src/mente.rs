@@ -114,6 +114,11 @@ pub const CORAGEM_M: f32 = 0.5;
 pub const MEDO_M: f32 = 1.2;
 pub const OLHA_RAD: f32 = 1.2;
 
+/// Até onde se afasta da companhia para perseguir, m, com disciplina 0,5. Curto: os vencedores de Mantineia
+/// perseguiram pouco (Tucídides 5.73). Estimativa.
+pub const PERSEGUE_M: f32 = 60.0;
+/// A esta distância atrás do meio dos seus firmes, sem inimigo à vista, quem foge para. Estimativa.
+pub const A_SALVO_M: f32 = 150.0;
 /// Quem foge no meio de companheiros firmes passa a esta velocidade, m/s. Estimativa.
 pub const V_PASSA: f32 = 2.0;
 
@@ -567,6 +572,15 @@ impl Batalha {
 
         if p.fuga != 0 {
             p.recuo = 0;
+            // Longe da companhia e sem inimigo à vista, para de correr. Também impede o campo de crescer sem fim.
+            if deles.em_pe == 0 && self.companhia[i] != u16::MAX {
+                let (cx, cy) = self.centro_firme[lado];
+                if (cx - xi) * ux + (cy - yi) * uy > A_SALVO_M {
+                    // Sem esforço as pernas não freiam.
+                    p.esforco = 0.5;
+                    return p;
+                }
+            }
             // Corre para longe do inimigo que vê; sem inimigo à vista, para trás.
             let (mut dx, mut dy) = (-ux, -uy);
             if deles.em_pe > 0 {
@@ -639,7 +653,13 @@ impl Batalha {
         // Persegue o inimigo em fuga mais perto, se nenhum inimigo firme está logo à frente.
         // Senão segue a ordem e freia perto do inimigo. Pisa com cuidado perto de caídos.
         // Recuando por ordem (v < 0), anda de costas, de frente para o inimigo.
-        let persegue_agora = persegue && perseguido.is_some() && !precisa && dist_frente >= DIST_FREIO;
+        // Quanto mais disciplina, mais cedo volta para os companheiros.
+        let perto_dos_seus = self.companhia[i] == u16::MAX || {
+            let c = &self.companhias[self.companhia[i] as usize];
+            let alc = PERSEGUE_M * (1.5 - f.disciplina);
+            (xi - c.ox) * (xi - c.ox) + (yi - c.oy) * (yi - c.oy) < alc * alc
+        };
+        let persegue_agora = persegue && perto_dos_seus && perseguido.is_some() && !precisa && dist_frente >= DIST_FREIO;
         let (dir, mut v) = match perseguido {
             Some((px, py, _)) if persegue_agora => {
                 let v0 = v_ordem.max(0.0);
