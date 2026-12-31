@@ -17,10 +17,17 @@ pub const ATRAS_DA_LINHA: f32 = crate::cenario::ENTRE_LINHAS;
 pub const FOLGA_LINHA: f32 = 4.0;
 /// Corredor à frente que precisa estar livre para entrar, m.
 pub const CORREDOR: f32 = 9.0;
+/// Quanto recua quem sai: passa do fundo de quem entrou, para o vão poder fechar, e para antes dos triários, m.
+pub const SAIDA_M: f32 = 28.0;
+/// Quem espera, com o inimigo a menos disto e nenhum companheiro da linha da frente no caminho, avança
+/// para tapar o buraco ou cobrir a ponta, m.
+pub const SOCORRE_M: f32 = 30.0;
+/// Quem passou disto dos manípulos ao lado para e espera por eles, m. Estimativa.
+pub const PASSOU_M: f32 = 4.0;
 /// Linha que descansa com menos desgaste que isto está boa para entrar.
 pub const GASTO_BOM: f32 = 0.25;
 /// Quem sai da luta recua de frente a esta velocidade, m/s, até passar da linha que entra.
-pub const V_SAIDA: f32 = 0.8;
+pub const V_SAIDA: f32 = 1.1;
 
 impl Batalha {
     /// Ordem que nasce no comandante da companhia.
@@ -59,6 +66,7 @@ impl Batalha {
             self.ordem_local(c, Ordem { v: 0.0, ..limpa });
             return;
         }
+        let mut barra = 0u32;
         let (mut inimigo, mut frente, mut no_vao, mut no_corredor) = (f32::MAX, f32::MAX, 0u32, 0u32);
         let largura = FILAS_POR_COMPANHIA as f32 * o.espaco;
         let fundo = comp.homens as f32 / FILAS_POR_COMPANHIA as f32 * o.espaco;
@@ -76,8 +84,9 @@ impl Batalha {
                 if adiante > 0.0 && l.abs() < 2.0 * largura && self.companhias[self.companhia[i] as usize].linha + 1 == comp.linha {
                     frente = frente.min(adiante);
                 }
+                barra += (l.abs() < 0.75 * largura && adiante > 0.0 && adiante < SOCORRE_M) as u32;
                 no_corredor += (l.abs() < 0.5 * largura && adiante > 0.0 && adiante < CORREDOR) as u32;
-                no_vao += (l > 0.55 * largura && l < 1.45 * largura && adiante < 2.0 && adiante > -fundo) as u32;
+                no_vao += (l > 0.55 * largura && l < 1.45 * largura && adiante < 1.5 * CORREDOR && adiante > -fundo) as u32;
             }
         }
         if comp.entra {
@@ -93,15 +102,39 @@ impl Batalha {
             if v != o.v {
                 self.ordem_local(c, Ordem { v, ..limpa });
             }
+            if no_corredor > 6 || inimigo < CORREDOR {
+                self.chamar(c);
+            }
             return;
         }
         if comp.linha == 0 {
             let manipulo = comp.tropa == HASTATUS || comp.tropa == PRINCEPS;
-            if manipulo && o.filas as usize == FILAS_POR_COMPANHIA && o.v > 0.0 && inimigo < FECHA_VAO && no_vao < 8 {
-                self.ordem_local(c, Ordem { filas: 2 * FILAS_POR_COMPANHIA as u16, abre: 1, ..limpa });
+            if manipulo && o.filas as usize == FILAS_POR_COMPANHIA && (o.v > 0.0 || comp.espera_vizinhos) && inimigo < FECHA_VAO && no_vao < 15 {
+                self.ordem_local(c, Ordem { filas: 2 * FILAS_POR_COMPANHIA as u16, abre: 1, v: 1.3, ..limpa });
+            } else if manipulo && (o.v == 1.3 || comp.espera_vizinhos) {
+                // Alinha com os manípulos ao lado: quem passou deles espera; quando chegam, segue.
+                let (mut soma, mut n) = (0.0f32, 0u32);
+                for (k, v) in self.companhias.iter().enumerate() {
+                    if k == c || v.lado != comp.lado || v.linha != 0 || self.comandante(k).is_none() {
+                        continue;
+                    }
+                    let (dx, dy) = (v.ox - comp.ox, v.oy - comp.oy);
+                    if (dx * comp.fy - dy * comp.fx).abs() < 1.5 * crate::cenario::PASSO_MANIPULO {
+                        soma += dx * comp.fx + dy * comp.fy;
+                        n += 1;
+                    }
+                }
+                let atras = if n > 0 { -soma / n as f32 } else { 0.0 };
+                let espera = if o.v > 0.0 { atras > PASSOU_M } else { atras > 0.5 * PASSOU_M };
+                if espera != (o.v == 0.0) {
+                    self.companhias[c].espera_vizinhos = espera;
+                    self.ordem_local(c, Ordem { v: if espera { 0.0 } else { 1.3 }, ..limpa });
+                }
             }
         } else if comp.acompanha {
-            let v = if frente == f32::MAX || frente < ATRAS_DA_LINHA {
+            let v = if inimigo < SOCORRE_M && barra < 10 && comp.tropa != AFRICANO {
+                1.3
+            } else if frente == f32::MAX || frente < ATRAS_DA_LINHA {
                 0.0
             } else if frente > ATRAS_DA_LINHA + FOLGA_LINHA {
                 1.3
@@ -111,6 +144,24 @@ impl Batalha {
             if v != o.v {
                 self.ordem_local(c, Ordem { v, ..limpa });
             }
+        }
+    }
+
+    /// O corneteiro de quem entra (ou, sem ele, a voz do comandante) chama quem está à frente para sair.
+    fn chamar(&mut self, c: usize) {
+        let comp = &mut self.companhias[c];
+        if comp.chama.is_empty() {
+            return;
+        }
+        let quem = if comp.corneteiro != crate::comando::NENHUM { comp.corneteiro } else { comp.capitao };
+        let chama = std::mem::take(&mut comp.chama);
+        if quem == crate::comando::NENHUM {
+            return;
+        }
+        let (de_x, de_y) = (self.x[quem as usize], self.y[quem as usize]);
+        let agora = self.tempo();
+        for (alvo, recado) in chama {
+            self.toques.push(crate::sinal::Toque { chega: agora, companhia: alvo, recado, de_x, de_y });
         }
     }
 
@@ -145,10 +196,29 @@ impl Batalha {
             let o = Ordem { v: 1.3, esforco: 0.6, anda: 0.0, ..base(self, c) };
             self.ordenar(c, o)?;
         }
+        // As linhas estão em xadrez: numa das pontas, quem sai não tem ninguém para entrar ao lado de fora
+        // dele. Esse manípulo dobra e fica, segurando a ponta. Escolha nossa.
+        let lateral = |b: &Self, c: usize| {
+            let (g, k) = (&b.companhias[entra[0]], &b.companhias[c]);
+            (k.ox - g.ox) * g.fy - (k.oy - g.oy) * g.fx
+        };
+        let (mut de, mut ate) = (f32::MAX, f32::MIN);
+        for &e in &entra {
+            (de, ate) = (de.min(lateral(self, e)), ate.max(lateral(self, e)));
+        }
+        let folga = 0.25 * crate::cenario::PASSO_MANIPULO;
         for &c in &sai {
-            let o = Ordem { v: -V_SAIDA, esforco: 0.6, anda: ATRAS_DA_LINHA - 3.0, ..base(self, c) };
+            let l = lateral(self, c);
+            let fica = l < de - folga || l > ate + folga;
+            let o = if fica {
+                Ordem { v: 0.0, esforco: 0.6, anda: 0.0, ..base(self, c) }
+            } else {
+                Ordem { v: -V_SAIDA, esforco: 0.6, anda: SAIDA_M, ..base(self, c) }
+            };
             self.ordenar(c, o)?;
-            let recado = self.toques.last().expect("toque").recado.clone();
+            // Quem sai não obedece ao toque do general, e sim ao de quem entra, quando este já está logo
+            // atrás dele: se saísse antes, o inimigo tomaria o lugar vazio.
+            let recado = self.toques.pop().expect("toque").recado;
             // As duas companhias que entram mais perto dela repetem o toque.
             let mut perto: Vec<(f32, usize)> = entra
                 .iter()

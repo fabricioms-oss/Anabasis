@@ -145,10 +145,11 @@ impl Batalha {
             (o.v, o.esforco, o.empurra, o.persegue, o.anda) = (r.ordem.v, r.ordem.esforco, r.ordem.empurra, r.ordem.persegue, r.ordem.anda);
             // O general assumiu: deixa de só acompanhar. Quem avança passa a ser da linha da frente.
             comp.acompanha = false;
+            comp.espera_vizinhos = false;
             if o.v > 0.0 {
                 comp.linha = 0;
                 comp.entra = r.ordem.ensaiada;
-            } else if r.ordem.ensaiada {
+            } else if r.ordem.ensaiada && o.v < 0.0 {
                 comp.linha = 1;
             }
         }
@@ -224,13 +225,6 @@ impl Batalha {
             if k != NENHUM && self.apto(k as usize) && self.ordem_versao[k as usize] > self.companhias[c].toque_versao {
                 self.companhias[c].toque_versao = self.ordem_versao[k as usize];
                 self.companhias[c].toque_ate = agora + DURA_TOQUE;
-                let v = self.ordem_versao[k as usize] as usize;
-                if self.companhias[c].ordens[v].ensaiada {
-                    let (de_x, de_y) = (self.x[k as usize], self.y[k as usize]);
-                    for (alvo, recado) in std::mem::take(&mut self.companhias[c].chama) {
-                        self.toques.push(Toque { chega: agora, companhia: alvo, recado, de_x, de_y });
-                    }
-                }
             }
             let e = self.companhias[c].estandarte;
             if e != NENHUM && !self.apto(e as usize) {

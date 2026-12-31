@@ -212,6 +212,27 @@ fn main() {
             if numero("--troca") == Some(t) {
                 println!("troca: {:?}", b.trocar_linhas(0).map(sim::cenario::nome));
             }
+            if numero("--troca2") == Some(t) {
+                println!("troca 2 aos {t}: {:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+            }
+            // `--quebra`: para quando um lado fica com menos de 40% de firmes.
+            if args.iter().any(|a| a == "--quebra") {
+                let lado = |l: u8| {
+                    let (mut n, mut f, mut m) = (0u32, 0u32, 0u32);
+                    for i in (0..b.homens()).filter(|&i| b.lado[i] == l) {
+                        n += 1;
+                        f += b.apto(i) as u32;
+                        m += (b.condicao[i] == sim::MORTO) as u32;
+                    }
+                    (f as f32 / n as f32, m as f32 / n as f32)
+                };
+                let (r, c) = (lado(0), lado(1));
+                if r.0 < 0.4 || c.0 < 0.4 || t == ate {
+                    let quem = if r.0 < 0.4 { "Cartago vence" } else if c.0 < 0.4 { "Roma vence" } else { "ninguém quebra" };
+                    println!("fim: {quem} aos {t} s · Roma firmes {:.2} mortos {:.3} · Cartago firmes {:.2} mortos {:.3}", r.0, r.1, c.0, c.1);
+                    return;
+                }
+            }
             for _ in 0..sim::HZ {
                 b.passo();
             }
@@ -225,7 +246,47 @@ fn main() {
                     let y = v.iter().map(|&i| b.y[i]).sum::<f32>() / v.len().max(1) as f32;
                     l += &format!(" | {} sabem {:.2} y {y:.0} ref {:.0} v {:.1} de 20 filas {}", sim::cenario::nome(tropa), sabem as f32 / v.len().max(1) as f32, cs.iter().map(|c| c.oy).sum::<f32>() / cs.len() as f32, cs.iter().map(|c| c.ordem().v).sum::<f32>() / cs.len() as f32, cs.iter().filter(|c| c.ordem().filas == 20).count());
                 }
-                println!("{l}");
+                // Linha romana por faixa de 5 m: em quantas há romano firme a até 8 m do meio da linha,
+                // quanto ela ondula, e quantos africanos firmes passaram 8 m dela.
+                let larg = b.companhias.iter().filter(|c| c.lado == 0).map(|c| c.ox.abs()).fold(0.0, f32::max) + 4.5;
+                let n = (2.0 * larg / 5.0) as usize;
+                let mut alto = vec![f32::MIN; n];
+                for i in (0..b.homens()).filter(|&i| b.lado[i] == 0 && b.apto(i)) {
+                    let k = ((b.x[i] + larg) / 5.0).max(0.0) as usize;
+                    if k < n {
+                        alto[k] = alto[k].max(b.y[i]);
+                    }
+                }
+                let mut o = alto.clone();
+                o.sort_by(f32::total_cmp);
+                let meio = o[n / 2];
+                let boas: Vec<f32> = alto.iter().copied().filter(|y| (y - meio).abs() < 8.0).collect();
+                let onda = (boas.iter().map(|y| (y - meio).powi(2)).sum::<f32>() / boas.len() as f32).sqrt();
+                let furou = (0..b.homens()).filter(|&i| b.lado[i] == 1 && b.apto(i) && b.y[i] < meio - 8.0).count();
+                let foge = (0..b.homens()).filter(|&i| b.lado[i] == 0 && b.fuga[i] != 0).count();
+                if args.iter().any(|a| a == "--companhias") {
+                    for c in b.companhias.iter().filter(|c| c.tropa == 2) {
+                        println!("  x {:4.0} y {:4.0} filas {} v {:.1} linha {} entra {} acompanha {} versões {}", c.ox, c.oy, c.ordem().filas, c.ordem().v, c.linha, c.entra, c.acompanha, c.ordens.len());
+                    }
+                }
+                println!("{l} | linha {:.2} onda {onda:.1} m furaram {furou} fogem {foge}", boas.len() as f32 / n as f32);
+            }
+            if t == ate && args.iter().any(|a| a == "--bolas") {
+                // Quem tem 12 ou mais companheiros em pé a até 1 m: amontoado. Por companhia.
+                let mut por = std::collections::BTreeMap::new();
+                let mut tot = 0;
+                for i in (0..b.homens()).filter(|&i| b.postura[i] == 0) {
+                    let n = (0..b.homens()).filter(|&j| b.postura[j] == 0 && (b.x[i] - b.x[j]).powi(2) + (b.y[i] - b.y[j]).powi(2) < 1.0).count();
+                    if n > 7 {
+                        tot += 1;
+                        por.entry(b.companhia[i]).or_insert((0, i)).0 += 1;
+                    }
+                }
+                println!("amontoados {tot}");
+                for (c, (n, i)) in por.iter().filter(|(c, v)| **c != u16::MAX && v.0 > 8) {
+                    let k = &b.companhias[*c as usize];
+                    println!("  c {c} tropa {} n {n} em ({:.0},{:.0}) ref ({:.0},{:.0}) f ({:.1},{:.1}) giro {:.1} ordem {:?} fuga {} recuo {} alvo ({:.1},{:.1}) versoes {}", k.tropa, b.x[*i], b.y[*i], k.ox, k.oy, k.fx, k.fy, k.giro_resta, (k.ordem().v, k.ordem().filas, k.ordem().espaco), b.fuga[*i], b.recuo[*i], b.alvo_vx[*i], b.alvo_vy[*i], k.ordens.len());
+                }
             }
             if t % 30 == 0 {
                 let conta = |f: &dyn Fn(usize) -> bool| (0..b.homens()).filter(|&i| f(i)).count();

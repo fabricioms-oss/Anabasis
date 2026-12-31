@@ -121,6 +121,8 @@ pub struct Companhia {
     pub acompanha: bool,
     /// Entrando no lugar de outra linha: só avança com o corredor livre.
     pub entra: bool,
+    /// Parou sozinha para esperar os manípulos ao lado (não por ordem do general).
+    pub espera_vizinhos: bool,
     /// De onde começou a ordem de andar uma distância.
     pub partiu: (f32, f32),
     /// Companhias para quem repete o toque quando aprende a manobra ensaiada (`doutrina.rs`).
@@ -531,6 +533,7 @@ impl Batalha {
                 linha: 0,
                 acompanha: false,
                 entra: false,
+                espera_vizinhos: false,
                 partiu: (0.0, 0.0),
                 chama: Vec::new(),
                 homens: (0..fundo).map(|f| (col0..col1).filter(|&c| base + f * largura + c < base + n).count()).sum::<usize>() as u32,

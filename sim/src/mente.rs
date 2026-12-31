@@ -120,6 +120,8 @@ pub const OLHA_RAD: f32 = 1.2;
 pub const ESPACO_PROPRIO: f32 = 0.85;
 pub const K_ESPACO: f32 = 1.5;
 pub const V_ESPACO: f32 = 0.4;
+/// Companheiros a até 1,5 m a partir dos quais não vale a pena correr atrás do mesmo fugitivo. Estimativa.
+pub const BOLO: u32 = 6;
 /// Até onde se afasta da companhia para perseguir, m, com disciplina 0,5. Curto: os vencedores de Mantineia
 /// perseguiram pouco (Tucídides 5.73). Estimativa.
 pub const PERSEGUE_M: f32 = 60.0;
@@ -413,7 +415,7 @@ impl Batalha {
         let mut contagio = 0.0f32;
         // Espaço próprio: para onde se afastar de quem está perto demais.
         let (mut folga_x, mut folga_y) = (0.0f32, 0.0f32);
-        let mut frente_recua = false;
+        let (mut frente_recua, mut frente_parada) = (false, false);
         let mut tem_frente = false;
         // Quanto o companheiro da frente deixa andar: velocidade dele mais a folga até a distância da ordem.
         let espaco = da_companhia.as_ref().map_or(crate::comando::ESPACO_DENSO, |o| o.espaco);
@@ -447,6 +449,7 @@ impl Batalha {
                     let vj = self.vx[j] * ux + self.vy[j] * uy;
                     teto_fila = teto_fila.min(vj.max(0.0) + (adiante - espaco) / crate::corpo::INTERVALO_T);
                     frente_recua |= self.recuo[j] != 0;
+                    frente_parada |= self.recuo[j] != 0 && adiante < 1.5 * espaco;
                 }
             }
         });
@@ -464,6 +467,7 @@ impl Batalha {
             }
         }
 
+        // O recuo do companheiro da frente só segura quem está perto da luta; atrás, ele não trava a fila.
         // O que se vê em volta (15 m).
         let vista = self.campo.vista(xi, yi);
         let (meus, deles) = (vista[lado], vista[1 - lado]);
@@ -606,6 +610,11 @@ impl Batalha {
                     (dx, dy) = (ax / d, ay / d);
                 }
             }
+            // Cada um escolhe o próprio rumo, até uns 25° para o lado: a fuga se espalha em vez de virar fila.
+            let l = 0.45 * (2.0 * ficha::sorteio::Sorteio::novo(self.semente ^ 0xF06A ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).unif() - 1.0);
+            let (ax, ay) = (dx + dy * l, dy - dx * l);
+            let m = (ax * ax + ay * ay).sqrt();
+            (dx, dy) = (ax / m, ay / m);
             // Vê companheiros parados no caminho e desvia para onde há menos gente (até 10 m para cada lado).
             let livre = |l: f32| {
                 [5.0f32, 10.0].iter().map(|&a| self.campo.no_caminho(xi + dx * a + dy * l, yi + dy * a - dx * l, lado)).sum::<u32>()
@@ -625,7 +634,7 @@ impl Batalha {
             let caido_no_caminho = if dx * ux + dy * uy > 0.0 { caido_perto } else { caido_atras };
             let v = if caido_no_caminho {
                 V_CUIDADO
-            } else if companheiros > fugindo {
+            } else if companheiros > fugindo || companheiros >= 3 {
                 V_PASSA
             } else {
                 V_CORRIDA
@@ -637,6 +646,7 @@ impl Batalha {
             return p;
         }
 
+        frente_recua &= firme.is_some();
         // Pulso de luta: recua para fora do alcance, descansa e volta.
         let em_contato = dist_frente < alcance_dele.max(alcance) + FOLGA_PAUSA;
         let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
@@ -654,7 +664,7 @@ impl Batalha {
         // Cada um procura espaço para usar a arma, em vez de ficar colado na fila.
         let (folga_x, folga_y) = {
             let m = (folga_x * folga_x + folga_y * folga_y).sqrt() * K_ESPACO;
-            let k = if empurra_ordem || da_companhia.is_none() || caido_perto && caido_atras {
+            let k = if empurra_ordem || da_companhia.is_none() {
                 0.0
             } else if m > V_ESPACO {
                 K_ESPACO * V_ESPACO / m
@@ -666,6 +676,12 @@ impl Batalha {
         if p.recuo != 0 {
             p.alvo_vx = folga_x;
             p.alvo_vy = folga_y;
+            // Longe do alcance, continua indo de lado para o seu lugar na formação.
+            if dist_frente >= DIST_FREIO {
+                let l = correcao.0 * uy - correcao.1 * ux;
+                p.alvo_vx += uy * l;
+                p.alvo_vy -= ux * l;
+            }
             // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
             if em_contato {
                 // De costas, pisa com cuidado se há caído atrás.
@@ -687,7 +703,8 @@ impl Batalha {
             let alc = PERSEGUE_M * (1.5 - f.disciplina);
             (xi - c.ox) * (xi - c.ox) + (yi - c.oy) * (yi - c.oy) < alc * alc
         };
-        let persegue_agora = persegue && perto_dos_seus && perseguido.is_some() && !precisa && dist_frente >= DIST_FREIO;
+        // Com muita gente já em volta, não se junta ao bolo.
+        let persegue_agora = persegue && perto_dos_seus && companheiros < BOLO && perseguido.is_some() && !precisa && dist_frente >= DIST_FREIO;
         let (dir, mut v) = match perseguido {
             Some((px, py, _)) if persegue_agora => {
                 let v0 = v_ordem.max(0.0);
@@ -735,6 +752,12 @@ impl Batalha {
         }
         p.alvo_vx += folga_x;
         p.alvo_vy += folga_y;
+        // Quem está preso atrás de um companheiro que parou, longe do inimigo, passa pelo lado.
+        if frente_parada && firme.is_none() && v_ordem > 0.0 && !empurra_ordem {
+            let l = if i % 2 == 0 { V_ESPACO } else { -V_ESPACO };
+            p.alvo_vx += uy * l;
+            p.alvo_vy -= ux * l;
+        }
         // Perna ferida: manca.
         let perna = self.perna_ferida(i);
         p.alvo_vx *= 1.0 - perna;

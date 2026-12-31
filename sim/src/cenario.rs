@@ -67,9 +67,10 @@ impl Batalha {
         let mut us = Vec::new();
         let e = ESPACO_DENSO;
         let y0 = -vao * 0.5;
+        // Os vãos se fecham para a direita: um quarto de passo à esquerda deixa a linha fechada no centro.
         for (linha, tropa, fundo, desloca) in [(0u8, HASTATUS, 12usize, 0.0f32), (1, PRINCEPS, 12, 0.5), (2, TRIARIUS, 6, 0.0)] {
             for m in 0..manipulos {
-                let x = (m as f32 - (manipulos as f32 - 1.0) * 0.5 + desloca) * PASSO_MANIPULO;
+                let x = (m as f32 - (manipulos as f32 - 1.0) * 0.5 + desloca - 0.25) * PASSO_MANIPULO;
                 let y = y0 - linha as f32 * (12.0 * e + ENTRE_LINHAS);
                 us.push(Unidade { lado: 0, tropa, linha, x, y, fundo });
             }
