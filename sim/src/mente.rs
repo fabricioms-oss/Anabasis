@@ -125,7 +125,7 @@ pub const BOLO: u32 = 6;
 /// Até onde se afasta da companhia para perseguir, m, com disciplina 0,5. Curto: os vencedores de Mantineia
 /// perseguiram pouco (Tucídides 5.73). Estimativa.
 pub const PERSEGUE_M: f32 = 60.0;
-/// A esta distância atrás do meio dos seus firmes, sem inimigo à vista, quem foge para. Estimativa.
+/// A esta distância atrás do meio dos seus firmes, sem inimigo à vista, quem foge para; cada um entre 0,6 e 1,5 vez isto. Estimativa.
 pub const A_SALVO_M: f32 = 150.0;
 /// Quem foge no meio de companheiros firmes passa a esta velocidade, m/s. Estimativa.
 pub const V_PASSA: f32 = 2.0;
@@ -593,7 +593,7 @@ impl Batalha {
             // Longe da companhia e sem inimigo à vista, para de correr. Também impede o campo de crescer sem fim.
             if deles.em_pe == 0 && self.companhia[i] != u16::MAX {
                 let (cx, cy) = self.centro_firme[lado];
-                if (cx - xi) * ux + (cy - yi) * uy > A_SALVO_M {
+                if (cx - xi) * ux + (cy - yi) * uy > A_SALVO_M * (0.6 + 0.9 * ficha::sorteio::Sorteio::novo(self.semente ^ 0x5A1F ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).unif()) {
                     // Sem esforço as pernas não freiam.
                     p.esforco = 0.5;
                     return p;
@@ -648,6 +648,7 @@ impl Batalha {
 
         frente_recua &= firme.is_some();
         // Pulso de luta: recua para fora do alcance, descansa e volta.
+        let ao_alcance = dist_frente < alcance_dele.max(alcance);
         let em_contato = dist_frente < alcance_dele.max(alcance) + FOLGA_PAUSA;
         let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
         let descansado =
@@ -677,7 +678,7 @@ impl Batalha {
             p.alvo_vx = folga_x;
             p.alvo_vy = folga_y;
             // Longe do alcance, continua indo de lado para o seu lugar na formação.
-            if dist_frente >= DIST_FREIO {
+            if !ao_alcance {
                 let l = correcao.0 * uy - correcao.1 * ux;
                 p.alvo_vx += uy * l;
                 p.alvo_vy -= ux * l;
@@ -735,6 +736,12 @@ impl Batalha {
             // Saindo da luta por ordem, pode descer para o lugar mesmo com inimigo perto.
             p.alvo_vx += correcao.0;
             p.alvo_vy += correcao.1;
+        }
+        // Fora do alcance das armas, mas perto do inimigo: não volta nem avança, só fecha de lado a linha.
+        if !persegue_agora && da_companhia.is_some() && v_ordem >= 0.0 && dist_frente < DIST_FREIO && !ao_alcance {
+            let l = correcao.0 * uy - correcao.1 * ux;
+            p.alvo_vx += uy * l;
+            p.alvo_vy -= ux * l;
         }
         // Quem está longe da luta não é estátua: muda o peso de perna, desalinha, olha em volta, e o medo ou
         // a coragem o afastam ou aproximam da frente. Cada um no seu tempo.

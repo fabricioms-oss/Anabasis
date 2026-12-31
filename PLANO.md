@@ -90,11 +90,9 @@ Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abr
 ## Pendências
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
 
-**Primeiro cenário**
-- Troca de linhas irregular: na ponta da linha a tropa pode se desfazer, e muitos hastati fogem na saída.
-- Ainda há homens amontoados e em fila atrás da linha; fugitivos e caídos em cordão.
-- Medir a partida até a derrota de um lado: duração e quem vence, com mais sementes.
-- Conferir pela tela, em sequência de imagens: mancar, rastejar, chegar perto ou se afastar por medo.
+**Primeiro cenário** (fechado, à espera do Fabricio jogar)
+- Medir a partida inteira (30 manípulos) até a derrota; as 12 partidas medidas têm 10 manípulos.
+- Homens ainda apertados onde a linha é empurrada. O mancar quase não se vê de cima.
 
 **Etapa 1**
 1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta (aparece no painel da janela) e repetir `bancada.exe --luta` com tudo fechado.

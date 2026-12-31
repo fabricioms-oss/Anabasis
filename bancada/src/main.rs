@@ -207,6 +207,7 @@ fn main() {
             b.comandar_sozinho(1);
         }
         let ate = numero("--ate").unwrap_or(300);
+        let mut seguidos: Vec<usize> = Vec::new();
         let t0 = std::time::Instant::now();
         for t in 1..=ate {
             if numero("--troca") == Some(t) {
@@ -271,6 +272,20 @@ fn main() {
                 }
                 println!("{l} | linha {:.2} onda {onda:.1} m furaram {furou} fogem {foge}", boas.len() as f32 / n as f32);
             }
+            if args.iter().any(|a| a == "--feridos") && t + 20 >= ate {
+                // Um romano mancando e um rastejando, seguidos por 20 s.
+                if t + 20 == ate {
+                    let perna = |i: usize| b.perna_ferida(i);
+                    let longe = |i: usize| (0..b.homens()).filter(|&j| b.lado[j] != b.lado[i] && b.apto(j)).all(|j| (b.x[i] - b.x[j]).hypot(b.y[i] - b.y[j]) > 3.0);
+                    seguidos = (0..b.homens()).filter(|&i| b.apto(i) && perna(i) > 0.2 && b.vx[i].hypot(b.vy[i]) > 0.3).take(2)
+                        .chain((0..b.homens()).filter(|&i| b.postura[i] == 1 && b.condicao[i] == 0 && perna(i) >= 0.5 && b.carga_peito[i] == 0.0 && longe(i)).take(3)).collect();
+                }
+                if (ate - t) % 10 == 0 {
+                    for &i in &seguidos {
+                        println!("  t {t} homem {i} tropa {} em ({:.1}, {:.1}) v {:.2} perna {:.2} caído {} fuga {}", b.tropa[i], b.x[i], b.y[i], b.vx[i].hypot(b.vy[i]), b.perna_ferida(i), b.postura[i], b.fuga[i]);
+                    }
+                }
+            }
             if t == ate && args.iter().any(|a| a == "--bolas") {
                 // Quem tem 12 ou mais companheiros em pé a até 1 m: amontoado. Por companhia.
                 let mut por = std::collections::BTreeMap::new();
@@ -283,6 +298,8 @@ fn main() {
                     }
                 }
                 println!("amontoados {tot}");
+                let misto = (0..b.homens()).filter(|&i| b.tropa[i] == 3 && b.apto(i)).filter(|&i| (0..b.homens()).any(|j| b.tropa[j] == 1 && b.apto(j) && (b.x[i] - b.x[j]).hypot(b.y[i] - b.y[j]) < 1.2)).count();
+                println!("triários com hastati a menos de 1,2 m: {misto}");
                 for (c, (n, i)) in por.iter().filter(|(c, v)| **c != u16::MAX && v.0 > 8) {
                     let k = &b.companhias[*c as usize];
                     println!("  c {c} tropa {} n {n} em ({:.0},{:.0}) ref ({:.0},{:.0}) f ({:.1},{:.1}) giro {:.1} ordem {:?} fuga {} recuo {} alvo ({:.1},{:.1}) versoes {}", k.tropa, b.x[*i], b.y[*i], k.ox, k.oy, k.fx, k.fy, k.giro_resta, (k.ordem().v, k.ordem().filas, k.ordem().espaco), b.fuga[*i], b.recuo[*i], b.alvo_vx[*i], b.alvo_vy[*i], k.ordens.len());

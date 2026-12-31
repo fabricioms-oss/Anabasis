@@ -197,9 +197,11 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
         // Sombra no chão.
         f = vec4<f32>(0.0, 0.0, 0.0, 0.35 * clamp(1.0 - length(p) / 0.42, 0.0, 1.0));
         let passo = 0.24 * sin(i.aux.x);
-        let manca = 1.0 - i.aux.w;
-        f = sobre(f, sd_elipse(p - vec2<f32>(passo, 0.10), vec2<f32>(0.14, 0.055)), madeira, px);
-        f = sobre(f, sd_elipse(p - vec2<f32>(-passo * manca, -0.10), vec2<f32>(0.14, 0.055)), madeira, px);
+        // Perna ferida: positivo a esquerda, negativo a direita. Ela dá o passo curto e fica arrastada atrás.
+        let esq = max(i.aux.w, 0.0);
+        let dir = max(-i.aux.w, 0.0);
+        f = sobre(f, sd_elipse(p - vec2<f32>(passo * (1.0 - dir) - 0.12 * dir, 0.10), vec2<f32>(0.14, 0.055)), madeira, px);
+        f = sobre(f, sd_elipse(p - vec2<f32>(-passo * (1.0 - esq) - 0.12 * esq, -0.10), vec2<f32>(0.14, 0.055)), madeira, px);
         let pronto = i.aux.y >= 0.0;
         let golpe = max(i.aux.y, 0.0);
         let mao = vec2<f32>(0.22 + 0.42 * golpe, 0.27 + 0.05 * varia2 - 0.10 * golpe);

@@ -28,6 +28,11 @@ pub const PASSOU_M: f32 = 4.0;
 pub const GASTO_BOM: f32 = 0.25;
 /// Quem sai da luta recua de frente a esta velocidade, m/s, até passar da linha que entra.
 pub const V_SAIDA: f32 = 1.1;
+/// Quem entra vem em passo largo até perto do inimigo, m/s; e chama quem sai quando está a isto dele, m.
+pub const V_ENTRA: f32 = 1.7;
+pub const CHAMA_M: f32 = 9.0;
+/// Quem recua para se tiver companheiros a menos disto atrás da última fileira, m.
+pub const NAO_ENCOSTA_M: f32 = 9.0;
 
 impl Batalha {
     /// Ordem que nasce no comandante da companhia.
@@ -61,13 +66,9 @@ impl Batalha {
             return;
         }
         let limpa = Ordem { giro: 0.0, interrompe: false, anda: 0.0, ensaiada: false, ..o };
-        if o.anda > 0.0 && comp.chegou(&o) {
-            self.companhias[c].acompanha = true;
-            self.ordem_local(c, Ordem { v: 0.0, ..limpa });
-            return;
-        }
         let mut barra = 0u32;
         let (mut inimigo, mut frente, mut no_vao, mut no_corredor) = (f32::MAX, f32::MAX, 0u32, 0u32);
+        let (mut a_chamar, mut atras, mut colados) = (0u32, 0u32, 0u32);
         let largura = FILAS_POR_COMPANHIA as f32 * o.espaco;
         let fundo = comp.homens as f32 / FILAS_POR_COMPANHIA as f32 * o.espaco;
         for i in 0..self.homens() {
@@ -85,9 +86,17 @@ impl Batalha {
                     frente = frente.min(adiante);
                 }
                 barra += (l.abs() < 0.75 * largura && adiante > 0.0 && adiante < SOCORRE_M) as u32;
+                a_chamar += (l.abs() < 0.5 * largura && adiante > 0.0 && adiante < CHAMA_M) as u32;
+                colados += (l.abs() < 0.5 * largura && adiante > -2.0 && adiante < 5.0) as u32;
+                atras += (l.abs() < 0.5 * largura && adiante < -fundo && adiante > -fundo - NAO_ENCOSTA_M) as u32;
                 no_corredor += (l.abs() < 0.5 * largura && adiante > 0.0 && adiante < CORREDOR) as u32;
                 no_vao += (l > 0.55 * largura && l < 1.45 * largura && adiante < 1.5 * CORREDOR && adiante > -fundo) as u32;
             }
+        }
+        if o.anda > 0.0 && (comp.chegou(&o) || o.v < 0.0 && atras > 6 && inimigo > 8.0) {
+            self.companhias[c].acompanha = true;
+            self.ordem_local(c, Ordem { v: 0.0, ..limpa });
+            return;
         }
         if comp.entra {
             // Entra pelo corredor entre os que saem: espera se ainda há companheiros nele.
@@ -96,13 +105,15 @@ impl Batalha {
                 1.3
             } else if no_corredor > 6 {
                 0.0
+            } else if inimigo > 15.0 {
+                V_ENTRA
             } else {
                 1.3
             };
             if v != o.v {
                 self.ordem_local(c, Ordem { v, ..limpa });
             }
-            if no_corredor > 6 || inimigo < CORREDOR {
+            if a_chamar > 6 || inimigo < CHAMA_M {
                 self.chamar(c);
             }
             return;
@@ -134,6 +145,9 @@ impl Batalha {
         } else if comp.acompanha {
             let v = if inimigo < SOCORRE_M && barra < 10 && comp.tropa != AFRICANO {
                 1.3
+            } else if colados > 6 && inimigo > 12.0 {
+                // Os que saíram da luta chegaram em cima: dá passos para trás e abre espaço.
+                -0.8
             } else if frente == f32::MAX || frente < ATRAS_DA_LINHA {
                 0.0
             } else if frente > ATRAS_DA_LINHA + FOLGA_LINHA {
@@ -193,7 +207,7 @@ impl Batalha {
         let filas = FILAS_POR_COMPANHIA as u16;
         let base = |b: &Self, c: usize| Ordem { giro: 0.0, interrompe: false, filas, abre: 0, ensaiada: true, empurra: false, ..b.companhias[c].mandada };
         for &c in &entra {
-            let o = Ordem { v: 1.3, esforco: 0.6, anda: 0.0, ..base(self, c) };
+            let o = Ordem { v: V_ENTRA, esforco: 0.6, anda: 0.0, ..base(self, c) };
             self.ordenar(c, o)?;
         }
         // As linhas estão em xadrez: numa das pontas, quem sai não tem ninguém para entrar ao lado de fora

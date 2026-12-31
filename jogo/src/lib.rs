@@ -514,7 +514,7 @@ impl App {
                 // O modo D reaproveita o desenho do medo para mostrar o desgaste.
                 medo: if self.modo == 4 { b.desgaste[i] } else { b.medo[i] },
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
-                aux: [self.fase[i], b.avanco_da_arma(i), b.olha[i], b.perna_ferida(i)],
+                aux: [self.fase[i], b.avanco_da_arma(i), b.olha[i], manca(&b.ferida[i])],
             });
         }
         // Estandartes por cima, para se verem de longe.
@@ -912,6 +912,12 @@ pub fn rodar() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn inicio() {
     rodar();
+}
+
+/// Quanto a perna ferida atrasa o passo: positivo a esquerda, negativo a direita.
+fn manca(f: &[f32]) -> f32 {
+    let (e, d) = (f[sim::combate::PERNA_ESQ].min(1.0), f[sim::combate::PERNA_DIR].min(1.0));
+    if e >= d { e } else { -d }
 }
 
 /// Região da pior ferida (cabeça, tronco, braços, pernas), para a mancha de sangue ficar no lugar dela.
