@@ -62,14 +62,29 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.
 5. Memória, trauma e o depois da batalha.
 
-## Caminho até algo próximo do Total War
-Pedido do Fabricio em 29/12/2026. Estimativa: uma a duas semanas no ritmo atual. A ordem é proposta; cada fase espera o "sim".
-1. Batalha que termina: desgaste do ânimo (feita).
-2. Inimigo que comanda: general vermelho que abre as alas e ataca o flanco (feita; as reservas vão para a fase 3).
-3. Comando com o mouse: várias companhias, arrastar no chão onde e com que frente formar. Traz a ordem de marchar para um lugar, que permite reservas aos dois generais.
-4. Tipos de tropa: arqueiros, cavalaria, infantarias diferentes por lado. Pede a época (item 18).
-5. 3D: câmera inclinada, soldados com corpo, escudo e lança, terreno com morros.
-6. Acabamento: som, tela inicial, escolha da batalha, resultado no fim.
+## Régua de toda ideia (Fabricio, 30/12/2026)
+Voltar sempre à Visão, no alto deste arquivo. Uma ideia entra se funciona nos três degraus e nasce de cada homem. Se só funciona vista de cima, é Total War, não o Anabasis.
+- Estilo de jogo do degrau exército: Total War Rome 2, Europa Barbarorum e Divide et Impera (formações, reserva, troca de linhas, ritmo lento, tropa com identidade).
+- As mecânicas valem para qualquer época. Fundo, vãos, linhas e equipamento são dados do cenário (`sim/src/cenario.rs`); corpo e mente são os mesmos.
+- Primeiro cenário: Segunda Guerra Púnica, Roma contra Cartago.
+
+## Como uma entrega é conferida
+Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abrir o jogo (`ferramentas/ver.sh`), olhar de longe e de perto e comparar. Quem revisa não é quem programou. O que parecer errado na tela trava a entrega, mesmo com os testes passando. A entrega começa pelo que ainda está errado.
+
+### Erros que passaram
+- 30/12/2026: a cena de medição (bloco de 200 × 50) virou a partida sem ninguém decidir; aparecia em todas as imagens e só o Fabricio apontou. Causa: conferir testes e documentos, não a tela.
+
+## Caminho
+1. **Primeiro cenário, só infantaria** (em andamento, aprovado em 31/12/2026). Deve aparecer:
+   - de longe: romanos em três linhas de manípulos com vãos; africanos em linha contínua com reserva; nenhum bloco único;
+   - de perto: homens com corpo, escudo e arma de cada tropa; quem espera muda de perna, desalinha, olha em volta, chega perto ou se afasta conforme o medo; ferido manca e, sem a perna, rasteja;
+   - no comando: trocar a linha da frente pela de trás, por ordem que viaja e pode falhar.
+2. Mouse: escolher várias companhias e arrastar no chão onde e com que frente formar; posicionar antes da batalha.
+3. Cavalaria, tropa leve e dardos; gauleses e iberos.
+4. Etapa 3 da Visão: descer para o capitão.
+5. Etapa 4: descer para o soldado, corpo completo, 3D.
+6. Etapa 5: memória, trauma e o depois da batalha.
+7. Outras épocas como dados.
 
 ## Pendências
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
@@ -99,8 +114,6 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 16. Comparar o cálculo leve com o completo em batalhas pequenas (contradição 3).
 17. Figurinhas geradas do modelo 3D no lugar das silhuetas (contradição 4).
 
-**Sem etapa marcada**
-18. Época da batalha: a definir pelo Fabricio.
 
 ## Referências do hoste
 - `CLAUDE.md` do hoste: regras de economia (já trazidas para o `CLAUDE.md` daqui).
