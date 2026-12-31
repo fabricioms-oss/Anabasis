@@ -72,6 +72,7 @@ Voltar sempre à Visão, no alto deste arquivo. Uma ideia entra se funciona nos 
 Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abrir o jogo (`ferramentas/ver.sh`), olhar de longe e de perto e comparar. Quem revisa não é quem programou. O que parecer errado na tela trava a entrega, mesmo com os testes passando. A entrega começa pelo que ainda está errado.
 
 ### Erros que passaram
+- 31/12/2026: resultado de 4 sementes tratado como prova de que a troca decidia a batalha; com 36 partidas o efeito é pequeno.
 - 30/12/2026: a cena de medição (bloco de 200 × 50) virou a partida sem ninguém decidir; aparecia em todas as imagens e só o Fabricio apontou. Causa: conferir testes e documentos, não a tela.
 - 31/12/2026: o general do jogador deslizava para fora do campo quando um fugitivo esbarrava nele; nenhum teste olhava para ele. Achado ao medir o tamanho do campo.
 
@@ -90,9 +91,13 @@ Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abr
 ## Pendências
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
 
-**Primeiro cenário** (fechado, à espera do Fabricio jogar)
-- Medir a partida inteira (30 manípulos) até a derrota; as 12 partidas medidas têm 10 manípulos.
-- Homens ainda apertados onde a linha é empurrada. O mancar quase não se vê de cima.
+**Primeiro cenário**
+- Depois da troca a linha fecha cerca de 80%, não inteira (antes do toque, 89%): sobram vãos de 8 a 11 m. Um ou outro manípulo de hastati ainda se funde com o de triários atrás dele.
+- A ponta direita é contornada: africanos descem por fora e chegam aos triários.
+- Homens apertados onde a linha é empurrada e pequenos grupos soltos atrás dela.
+- Equilíbrio: Cartago é favorita (10 manípulos: Roma vence 2 de 12 sem ordem, 5 de 12 com duas trocas). Decidir com o Fabricio depois que ele jogar.
+- Medir a partida inteira (30 manípulos) até a derrota.
+- O mancar quase não se vê de cima.
 
 **Etapa 1**
 1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta (aparece no painel da janela) e repetir `bancada.exe --luta` com tudo fechado.
