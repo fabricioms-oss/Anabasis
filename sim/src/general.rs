@@ -15,7 +15,7 @@ pub const DECIDE_S: u64 = 5;
 /// Espera antes de mandar outra ordem de forma à mesma companhia, s.
 pub const ESPERA_S: f32 = 30.0;
 /// Uma ponta da linha não fica com menos fileiras que isto.
-pub const FUNDO_MINIMO: usize = 12;
+pub const FUNDO_MINIMO: usize = 7;
 /// Quer passar da ponta inimiga por isto, m; do lado que não reforça, só não quer ser passado.
 pub const SOBRA_FORTE: f32 = 8.0;
 pub const SOBRA_FRACA: f32 = -1.0;
@@ -113,6 +113,15 @@ impl Batalha {
                 continue;
             }
             if self.comandante(c).is_none() {
+                continue;
+            }
+            if comp.linha > 0 {
+                if self.reserva_deve_entrar(c) {
+                    let o = Ordem { v: 1.3, ..comp.mandada };
+                    if self.ordenar(c, o).is_ok() {
+                        plano.livre_em[c] = agora + ESPERA_S;
+                    }
+                }
                 continue;
             }
             let m = comp.mandada;

@@ -11,7 +11,9 @@
 //! cenário; a mente entra na 1c.
 
 pub mod combate;
+pub mod cenario;
 pub mod comando;
+pub mod doutrina;
 pub mod general;
 pub mod sinal;
 pub mod corpo;
@@ -75,6 +77,10 @@ struct Novo {
     condicao: u8,
     motivo: u8,
 }
+
+/// Rastejar com uma perna inútil, m/s, e giro no chão, 1/s. Estimativas.
+const V_RASTEJO: f32 = 0.2;
+const GIRO_RASTEJO: f32 = 0.4;
 
 #[derive(Default)]
 pub struct Batalha {
@@ -147,6 +153,14 @@ pub struct Batalha {
     pub mensageiros: Vec<sinal::Mensageiro>,
     pub avisos: Vec<String>,
     pub avisos_total: usize,
+    /// Ordens dadas agora não avisam companhia por companhia.
+    pub mudo: bool,
+    /// Tropa de cada homem (`cenario`), alcance da arma e quanto está virado olhando em volta, rad.
+    pub tropa: Vec<u8>,
+    pub alcance: Vec<f32>,
+    pub olha: Vec<f32>,
+    /// Inimigo firme perto: arma em guarda.
+    pub alerta: Vec<bool>,
     // Combate (1d).
     /// Guarda, estocada ou recuperação, e o tempo que falta.
     pub acao: Vec<u8>,
@@ -219,6 +233,10 @@ impl Batalha {
         self.ombro.push((a - b).max(0.0));
         self.perna.push(forca_perna_max(f.tracos.forca).min(ATRITO_CHAO * m * G));
         self.altura.push(f.corpo.altura_m);
+        self.alcance.push(combate::alcance_de(&f.equipamento));
+        self.tropa.push(cenario::GENERICA);
+        self.olha.push(0.0);
+        self.alerta.push(false);
         self.fichas.push(f);
         self.x.push(x);
         self.y.push(y);
@@ -490,6 +508,7 @@ impl Batalha {
         self.campo = campo;
         if !self.companhias.is_empty() {
             self.generais_passo();
+            self.doutrina_passo();
             self.sinais_passo();
         }
         let mut ps = std::mem::take(&mut self.pensamentos);
@@ -511,6 +530,8 @@ impl Batalha {
             self.fuga[i] = p.fuga;
             self.fugiu[i] |= p.fuga != 0;
             self.recuo[i] = p.recuo;
+            self.olha[i] = p.olha;
+            self.alerta[i] = p.alerta;
             self.quer_golpe[i] = p.quer_golpe;
             self.mira_x[i] = p.mira_x;
             self.mira_y[i] = p.mira_y;
@@ -647,7 +668,11 @@ impl Batalha {
             return None;
         }
         let comp = &self.companhias[c as usize];
-        (vd < 0.3 || ux * comp.fx + uy * comp.fy < 0.0).then_some((comp.fx, comp.fy))
+        // Quem espera olha em volta: o corpo acompanha metade do giro da cabeça.
+        let a = 0.5 * self.olha[i];
+        let (fx, fy) = (comp.fx - a * comp.fy, comp.fy + a * comp.fx);
+        let m = (fx * fx + fy * fy).sqrt();
+        (vd < 0.3 || ux * comp.fx + uy * comp.fy < 0.0).then_some((fx / m, fy / m))
     }
 
     fn calcular(&self, i: usize, sub: u32) -> Novo {
@@ -717,9 +742,26 @@ impl Batalha {
                 (fx, fy) = (dx / d, dy / d);
             }
         }
+        // Perna inutilizada, acordado e sem ninguém em cima: rasteja para longe da luta, de cabeça para lá.
+        let (mut x, mut y) = (self.x[i], self.y[i]);
+        if self.mente && postura == CAIDO && condicao == CONSCIENTE && !perna_boa && carga == 0.0 && self.companhia[i] != u16::MAX {
+            let comp = &self.companhias[self.companhia[i] as usize];
+            let gira = GIRO_RASTEJO * dt;
+            // Gira para o lado mais curto até ficar de costas para a frente da companhia.
+            let s = if fx * comp.fy - fy * comp.fx > 0.0 { gira } else { -gira };
+            let s = if -(fx * comp.fx + fy * comp.fy) > 0.97 { 0.0 } else { s };
+            let (nx, ny) = (fx + fy * s, fy - fx * s);
+            let m = (nx * nx + ny * ny).sqrt().max(1e-3);
+            (fx, fy) = (nx / m, ny / m);
+            if -(fx * comp.fx + fy * comp.fy) > 0.3 {
+                let v = V_RASTEJO * (1.0 - 0.7 * self.dor[i]);
+                x += fx * v * dt;
+                y += fy * v * dt;
+            }
+        }
         Novo {
-            x: self.x[i],
-            y: self.y[i],
+            x,
+            y,
             fx,
             fy,
             pressao: carga,
@@ -1238,7 +1280,8 @@ mod testes {
         let antes: Vec<(f32, f32)> = (0..b.homens()).map(|i| (b.x[i], b.y[i])).collect();
         rodar_s(&mut b, 10.0);
         let max = (0..b.homens()).map(|i| ((b.x[i] - antes[i].0).powi(2) + (b.y[i] - antes[i].1).powi(2)).sqrt()).fold(0.0f32, f32::max);
-        assert!(max < 0.5, "andou {max:.2} m parado");
+        // Parado não é estátua: cada um se ajeita em volta do lugar.
+        assert!(max < 1.0, "andou {max:.2} m parado");
     }
 
     #[test]

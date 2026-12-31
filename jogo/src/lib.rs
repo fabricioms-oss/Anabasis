@@ -27,7 +27,7 @@ const SEMENTE: u64 = 1415;
 /// Distância entre as linhas no começo da partida, m: cerca de 40 s até o choque, para dar ordens.
 const VAO: f32 = 100.0;
 
-/// Dados de um homem para a placa de vídeo (32 bytes).
+/// Dados de um homem para a placa de vídeo (48 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Inst {
@@ -35,12 +35,15 @@ struct Inst {
     dir: [f32; 2],
     /// bits 0-1 lado, bit 2 caído, bits 3-4 condição, bit 5 fugindo, bit 6 ferido, bit 7 recuando,
     /// bits 8-9 posto (0 soldado, 1 capitão ou segundo, 2 general, 3 mensageiro), bit 10 companhia
-    /// escolhida, bit 11 estandarte, bit 12 corneteiro.
+    /// escolhida, bit 11 estandarte, bit 12 corneteiro,
+    /// bits 13-15 tropa (`sim::cenario`).
     estado: u32,
     carga: f32,
     medo: f32,
     /// Fração do sangue perdida.
     sangue: f32,
+    /// Fase do passo, avanço da arma (-1: em descanso), giro da cabeça, perna ferida.
+    aux: [f32; 4],
 }
 
 #[repr(C)]
@@ -135,7 +138,7 @@ impl Gpu {
             bind_group_layouts: &[Some(&layout_grupo)],
             immediate_size: 0,
         });
-        let atributos = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32, 3 => Float32, 4 => Float32, 5 => Float32];
+        let atributos = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Uint32, 3 => Float32, 4 => Float32, 5 => Float32, 6 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("homens"),
             layout: Some(&layout),
@@ -267,9 +270,15 @@ struct App {
     quadro_i: usize,
     hud_em: Instant,
     inst: Vec<Inst>,
+    /// Fase do passo de cada homem, pela distância que ele andou de fato, e onde estava.
+    fase: Vec<f32>,
+    antes: Vec<[f32; 2]>,
     /// 2e: companhia escolhida (do lado azul, o do jogador), velocidade do tempo, onde o botão foi
     /// apertado (para separar clique de arrasto), último retorno de ordem e avisos já mostrados.
     selecionada: Option<usize>,
+    /// A escolha vale para a linha de batalha inteira (duplo clique) e quando foi o último clique.
+    linha_toda: bool,
+    clicou_em: Instant,
     velocidade: u32,
     apertou_em: (f32, f32),
     retorno: String,
@@ -306,7 +315,11 @@ impl App {
             quadro_i: 0,
             hud_em: Instant::now(),
             inst: Vec::with_capacity(HOMENS),
+            fase: Vec::new(),
+            antes: Vec::new(),
             selecionada: None,
+            linha_toda: false,
+            clicou_em: Instant::now(),
             velocidade: 1,
             apertou_em: (0.0, 0.0),
             retorno: String::new(),
@@ -318,31 +331,80 @@ impl App {
         }
     }
 
-    /// Manda uma ordem à companhia escolhida, a partir da última que ela recebeu.
-    /// Muda a largura da companhia escolhida. A da ponta da linha abre só para fora.
+    /// Companhias que recebem a próxima ordem: a escolhida, ou a linha de batalha inteira dela.
+    fn escolhidas(&self) -> Vec<usize> {
+        let Some(c) = self.selecionada else { return Vec::new() };
+        if !self.linha_toda {
+            return vec![c];
+        }
+        let cs = &self.batalha.companhias;
+        (0..cs.len()).filter(|&k| cs[k].lado == 0 && cs[k].linha == cs[c].linha).collect()
+    }
+
+    /// Nome da companhia para o painel: tropa e número, ou a linha inteira.
+    fn nome_da_escolha(&self, c: usize) -> String {
+        let tropa = sim::cenario::nome(self.batalha.companhias[c].tropa);
+        if self.linha_toda {
+            format!("linha dos {tropa}")
+        } else {
+            format!("{tropa}, companhia {}", c + 1)
+        }
+    }
+
+    /// Muda a largura. A companhia da ponta da linha abre só para fora.
     fn alargar(&mut self, mais: i32) {
-        let larga = self.selecionada.map(|c| {
-            let filas = (self.batalha.companhias[c].mandada.filas as i32 + mais).clamp(10, 20) as u16;
-            self.batalha.ordem_de_largura(c, filas)
-        });
-        self.mandar(|o| {
-            if let Some(l) = larga {
-                *o = l;
-            }
-            if mais > 0 { "alargar a frente" } else { "estreitar a frente" }
+        let nome = if mais > 0 { "alargar a frente" } else { "estreitar a frente" };
+        self.mandar_por(nome, |b, c| {
+            let filas = (b.companhias[c].mandada.filas as i32 + mais).clamp(10, 20) as u16;
+            b.ordem_de_largura(c, filas)
         });
     }
 
-    fn mandar(&mut self, mudar: impl FnOnce(&mut sim::comando::Ordem) -> &'static str) {
+    /// Manda uma ordem a partir da última que cada companhia recebeu.
+    fn mandar(&mut self, mudar: impl Fn(&mut sim::comando::Ordem) -> &'static str) {
         let Some(c) = self.selecionada else {
             self.retorno = "escolha uma companhia azul com um clique".into();
             return;
         };
+        // Numa linha inteira, todas recebem a mesma mudança, pela primeira.
         let mut o = self.batalha.companhias[c].mandada;
         let nome = mudar(&mut o);
-        self.retorno = match self.batalha.ordenar(c, o) {
-            Ok(meio) => format!("companhia {}: {nome} (por {meio})", c + 1),
-            Err(e) => format!("companhia {}: {e}", c + 1),
+        self.mandar_por(nome, |b, k| {
+            let mut n = b.companhias[k].mandada;
+            mudar(&mut n);
+            (n.persegue, n.espaco) = (o.persegue, o.espaco);
+            n
+        });
+    }
+
+    fn mandar_por(&mut self, nome: &str, ordem: impl Fn(&sim::Batalha, usize) -> sim::comando::Ordem) {
+        let Some(c) = self.selecionada else {
+            self.retorno = "escolha uma companhia azul com um clique".into();
+            return;
+        };
+        let cs = self.escolhidas();
+        self.batalha.mudo = cs.len() > 1;
+        let mut volta = Err("ninguém para receber");
+        for &k in &cs {
+            let o = ordem(&self.batalha, k);
+            let r = self.batalha.ordenar(k, o);
+            if volta.is_err() {
+                volta = r;
+            }
+        }
+        self.batalha.mudo = false;
+        let quem = self.nome_da_escolha(c);
+        self.retorno = match volta {
+            Ok(meio) => format!("{quem}: {nome} (por {meio})"),
+            Err(e) => format!("{quem}: {e}"),
+        };
+    }
+
+    /// A linha da frente sai pelos vãos e a de trás entra (sinal ensaiado, pela corneta).
+    fn trocar_linhas(&mut self) {
+        self.retorno = match self.batalha.trocar_linhas(0) {
+            Ok(t) => format!("trocar linhas: entram os {} (por corneta)", sim::cenario::nome(t)),
+            Err(e) => format!("trocar linhas: {e}"),
         };
     }
 
@@ -363,6 +425,7 @@ impl App {
         // Cada partida é outra batalha: outros homens e outro plano do inimigo.
         self.semente += 1;
         self.batalha = partida(self.semente);
+        self.antes.clear();
         self.selecionada = None;
         self.avisos_vistos = 0;
         self.tempo_sim = 0.0;
@@ -403,6 +466,10 @@ impl App {
             self.acumulado = 0.0;
         }
 
+        let mut verde = vec![false; self.batalha.companhias.len()];
+        for c in self.escolhidas() {
+            verde[c] = true;
+        }
         let b = &self.batalha;
         self.inst.clear();
         // Bit 11: leva o estandarte; bit 12: corneteiro.
@@ -416,6 +483,16 @@ impl App {
             }
         }
         let marca = &self.marca;
+        if self.antes.len() != b.homens() {
+            self.antes = (0..b.homens()).map(|i| [b.x[i], b.y[i]]).collect();
+            self.fase = (0..b.homens()).map(|i| (i % 7) as f32).collect();
+        }
+        for i in 0..b.homens() {
+            let [ax, ay] = std::mem::replace(&mut self.antes[i], [b.x[i], b.y[i]]);
+            let anda = (b.x[i] - ax) * b.fx[i] + (b.y[i] - ay) * b.fy[i];
+            // Um passo de cada perna a cada 1,4 m; rastejando, a cada 0,7 m.
+            self.fase[i] = (self.fase[i] + anda * if b.postura[i] == 0 { 4.5 } else { 9.0 }) % std::f32::consts::TAU;
+        }
         for i in 0..b.homens() {
             self.inst.push(Inst {
                 pos: [b.x[i], b.y[i]],
@@ -428,11 +505,13 @@ impl App {
                     | ((b.recuo[i] != 0) as u32) << 7
                     | (b.posto[i] as u32) << 8
                     | (marca[i] as u32) << 11
-                    | ((self.selecionada.is_some() && b.companhia[i] as usize == self.selecionada.unwrap_or(0)) as u32) << 10,
+                    | (b.tropa[i] as u32) << 13
+                    | (verde.get(b.companhia[i] as usize).copied().unwrap_or(false) as u32) << 10,
                 carga: b.carga_peito[i],
                 // O modo D reaproveita o desenho do medo para mostrar o desgaste.
                 medo: if self.modo == 4 { b.desgaste[i] } else { b.medo[i] },
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
+                aux: [self.fase[i], b.avanco_da_arma(i), b.olha[i], b.perna_ferida(i)],
             });
         }
         // Estandartes por cima, para se verem de longe.
@@ -442,7 +521,7 @@ impl App {
         // Mensageiros a caminho, desenhados como homens de posto 3.
         for m in b.mensageiros.iter().filter(|m| m.estado == sim::sinal::Viagem::ACaminho) {
             let lado = b.companhias[m.companhia as usize].lado as u32;
-            self.inst.push(Inst { pos: [m.x, m.y], dir: [0.0, 1.0], estado: lado | 3 << 8, carga: 0.0, medo: 0.0, sangue: 0.0 });
+            self.inst.push(Inst { pos: [m.x, m.y], dir: [0.0, 1.0], estado: lado | 3 << 8, carga: 0.0, medo: 0.0, sangue: 0.0, aux: [0.0, -1.0, 0.0, 0.0] });
         }
         let (w, h) = self.tela();
         let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: if self.modo == 4 { 2 } else { self.modo }, _p: [0, 0] };
@@ -469,14 +548,14 @@ impl App {
             let escolha = match self.selecionada {
                 Some(c) => {
                     let comp = &b.companhias[c];
-                    let ultima = (comp.ordens.len() - 1) as u16;
-                    let homens: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] as usize == c && b.apto(i)).collect();
-                    let sabem = homens.iter().filter(|&&i| b.ordem_versao[i] >= ultima).count();
+                    let homens: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] != u16::MAX && verde[b.companhia[i] as usize] && b.apto(i)).collect();
+                    let sabem = homens.iter().filter(|&&i| b.ordem_versao[i] as usize + 1 >= b.companhias[b.companhia[i] as usize].ordens.len()).count();
                     let chefe = match b.comandante(c) {
-                        Some(k) if k == comp.capitao as usize => "capitão",
-                        Some(_) => "segundo",
-                        None => "sem comando",
+                        Some(k) if k == comp.capitao as usize => "capitão, ",
+                        Some(_) => "segundo, ",
+                        None => "sem comando, ",
                     };
+                    let chefe = if self.linha_toda { "" } else { chefe };
                     // O ânimo pelo medo e pelo desgaste médios: é o que um general lê de longe.
                     let n = homens.len().max(1) as f32;
                     let abalo = homens.iter().map(|&i| b.medo[i].max(b.desgaste[i])).sum::<f32>() / n;
@@ -486,7 +565,7 @@ impl App {
                         a if a < 0.45 => "abalado",
                         _ => "por um fio",
                     };
-                    format!("companhia {}: {chefe}, ânimo {animo}, {} firmes, {sabem} sabem a última ordem que chegou{}", c + 1, homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
+                    format!("{}{chefe}ânimo {animo}, {} firmes, {sabem} sabem a última ordem que chegou{}", self.nome_da_escolha(c) + ": ", homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
                 }
                 None => "nenhuma companhia escolhida".into(),
             };
@@ -524,7 +603,9 @@ impl App {
                     String::new(),
                 ];
                 let mut e = escolha.clone();
-                e[..1].make_ascii_uppercase();
+                if e.is_char_boundary(1) {
+                    e[..1].make_ascii_uppercase();
+                }
                 match e.split_once(" firmes, ") {
                     Some((quem, ordem)) => cima.extend([format!("{quem} firmes"), format!("  {ordem}")]),
                     None => cima.push(e),
@@ -550,7 +631,7 @@ impl App {
                  tempo do jogo {:.1} s (real {:.1} s) · {} homens · caídos {caidos} · desmaiados {desmaiados} · mortos {mortos} · feridos {feridos} · recuando {recuando} · fugindo {fugindo} · companhias sem comando {sem_comando} de {companhias}\n\
                  {:.0} qps (quadro p95 {p95:.1} ms) · passo {:.1} ms · desenho {:.1} ms · 100 px = {:.1} m · modo: {}\n\
                  roda: zoom · arrastar: mover · P: pressão · M: medo · S: sangue · D: ânimo · R: recomeçar\n\
-                 você é o general azul · clique: escolher companhia · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não\n\
+                 você é o general romano (azul) · clique: companhia · duplo clique: linha toda · L: trocar linhas · 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° esquerda/direita · 6/7 alargar/estreitar · 8 espaço entre homens · 9 perseguir sim/não\n\
                  {escolha} · {} · {}",
                 self.tempo_sim,
                 self.tempo_real,
@@ -578,19 +659,20 @@ const MODOS: [&str; 5] = [
 
 /// Comandos mostrados na janela do Windows (H abre e fecha). Só letras do Latin-1.
 #[cfg(not(target_arch = "wasm32"))]
-const COMANDOS: [&str; 17] = [
-    "Você é o general azul. Clique numa companhia.",
+const COMANDOS: [&str; 18] = [
+    "Você é o general romano (azul).",
+    "Clique: uma companhia. Duplo clique: a linha toda.",
     "",
+    "L  trocar a linha da frente pela de trás",
     "1  avançar            2  parar",
     "3  recuar             9  perseguir ou não",
     "4  girar à esquerda   5  girar à direita",
     "6  alargar a frente   7  estreitar",
     "8  espaço entre homens",
     "",
-    "1, 2, 3 e 9 vão por corneta.",
+    "L, 1, 2, 3 e 9 vão por corneta.",
     "4 a 8 vão por mensageiro (ponto amarelo).",
     "Quadrado escuro na tropa: estandarte.",
-    "Alargar a ponta cria outra companhia ao lado.",
     "",
     "T  tempo 1×, 2×, 4×   R  recomeçar",
     "P  pressão  M  medo  S  sangue  D  ânimo",
@@ -599,7 +681,7 @@ const COMANDOS: [&str; 17] = [
 ];
 
 /// Comandos, impressos no console do Windows ao abrir.
-pub const AJUDA: &str = "Anabasis: você é o general azul. Clique numa companhia azul para escolhê-la (fica verde).\n\
+pub const AJUDA: &str = "Anabasis: você é o general romano (azul). Clique escolhe uma companhia (fica verde); duplo clique, a linha toda. L: trocar a linha da frente pela de trás.\n\
 1 avançar · 2 parar · 3 recuar · 4/5 girar a ala 45° para a esquerda/direita · 6/7 alargar/estreitar a frente\n\
 8 espaço entre homens (denso, cerrado, aberto) · 9 perseguir sim/não · T tempo 1×/2×/4×\n\
 Ordem simples vai por corneta; ordem de forma vai por mensageiro (ponto amarelo). No barulho da luta, ninguém ouve.\n\
@@ -686,9 +768,17 @@ impl ApplicationHandler<()> for App {
                     g.redimensionar(t.width, t.height);
                 }
                 if !self.ajustada && t.width > 0 {
-                    // Primeira vez: cabe o campo todo, 200 m de largura e 270 m de general a general.
-                    self.escala = (t.width as f32 / 200.0).min(t.height as f32 / 270.0);
+                    // Primeira vez: cabe a frente toda (570 m) e os dois generais.
+                    self.escala = (t.width as f32 / 620.0).min(t.height as f32 / 330.0);
                     self.ajustada = true;
+                    // Para conferir pela tela (`ferramentas/ver.sh`): VISTA="x,y,px por metro".
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Ok(v) = std::env::var("VISTA") {
+                        let n: Vec<f32> = v.split(',').filter_map(|a| a.parse().ok()).collect();
+                        if let [x, y, e] = n[..] {
+                            (self.centro, self.escala) = ([x, y], e);
+                        }
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -707,9 +797,12 @@ impl ApplicationHandler<()> for App {
                     let (dx, dy) = (self.cursor.0 - self.apertou_em.0, self.cursor.1 - self.apertou_em.1);
                     if dx * dx + dy * dy < 25.0 {
                         let p = self.no_campo(self.cursor.0, self.cursor.1);
-                        self.selecionada = companhia_em(&self.batalha, p);
+                        let nova = companhia_em(&self.batalha, p);
+                        self.linha_toda = nova.is_some() && nova == self.selecionada && self.clicou_em.elapsed().as_secs_f32() < 0.4;
+                        self.clicou_em = Instant::now();
+                        self.selecionada = nova;
                         self.retorno = match self.selecionada {
-                            Some(c) => format!("companhia {} escolhida", c + 1),
+                            Some(c) => format!("{} escolhida", self.nome_da_escolha(c)),
                             None => "nenhuma companhia azul aqui".into(),
                         };
                     }
@@ -755,6 +848,7 @@ impl ApplicationHandler<()> for App {
                             (o.giro, o.empurra) = (-std::f32::consts::FRAC_PI_4, false);
                             "girar a ala para a direita"
                         }),
+                        "l" | "L" => self.trocar_linhas(),
                         "6" => self.alargar(10),
                         "7" => self.alargar(-10),
                         "8" => self.mandar(|o| {
@@ -816,8 +910,21 @@ pub fn inicio() {
 
 /// A batalha do jogo, com o general vermelho comandando sozinho.
 fn partida(semente: u64) -> sim::Batalha {
-    let mut b = sim::Batalha::nova_a(HOMENS, semente, VAO);
+    // Para conferir pela tela: MANIPULOS menor abre só um trecho da frente.
+    let manipulos = std::env::var("MANIPULOS").ok().and_then(|v| v.parse().ok()).unwrap_or(sim::cenario::MANIPULOS);
+    let mut b = sim::Batalha::punica_de(semente, VAO, manipulos);
     b.comandar_sozinho(1);
+    // Para conferir pela tela: PULAR=segundos já passados ao abrir; TROCA=segundo em que Roma troca as linhas.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let numero = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<u64>().ok());
+        for t in 0..numero("PULAR").unwrap_or(0) * sim::HZ as u64 {
+            if numero("TROCA").is_some_and(|s| s * sim::HZ as u64 == t) {
+                println!("{:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+            }
+            b.passo();
+        }
+    }
     b
 }
 

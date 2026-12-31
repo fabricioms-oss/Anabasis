@@ -65,6 +65,8 @@ pub struct Recado {
     pub num: u32,
     pub movimento: bool,
     pub forma: bool,
+    /// Não avisa o jogador companhia por companhia (ordem dada a uma linha inteira).
+    pub mudo: bool,
 }
 
 /// Um toque de corneta a caminho do comandante de uma companhia.
@@ -132,11 +134,23 @@ impl Batalha {
     /// o que o recado traz. Assim a corneta não entrega a forma que ainda vai com o mensageiro.
     fn receber(&mut self, c: usize, r: &Recado) -> u16 {
         let comp = &mut self.companhias[c];
+        // Toque repetido do que já chegou: quem ouve fica em dia, sem ordem nova.
+        if r.num <= comp.num_movimento.max(comp.num_forma) && r.ordem.ensaiada {
+            return (comp.ordens.len() - 1) as u16;
+        }
         let mut o = *comp.ultima();
-        (o.giro, o.interrompe) = (0.0, false);
+        (o.giro, o.interrompe, o.ensaiada) = (0.0, false, r.ordem.ensaiada);
         if r.movimento && r.num > comp.num_movimento {
             comp.num_movimento = r.num;
-            (o.v, o.esforco, o.empurra, o.persegue) = (r.ordem.v, r.ordem.esforco, r.ordem.empurra, r.ordem.persegue);
+            (o.v, o.esforco, o.empurra, o.persegue, o.anda) = (r.ordem.v, r.ordem.esforco, r.ordem.empurra, r.ordem.persegue, r.ordem.anda);
+            // O general assumiu: deixa de só acompanhar. Quem avança passa a ser da linha da frente.
+            comp.acompanha = false;
+            if o.v > 0.0 {
+                comp.linha = 0;
+                comp.entra = r.ordem.ensaiada;
+            } else if r.ordem.ensaiada {
+                comp.linha = 1;
+            }
         }
         if r.ordem.interrompe && r.num > comp.num_interrompe {
             comp.num_interrompe = r.num;
@@ -174,24 +188,29 @@ impl Batalha {
         let g = g as usize;
         let anterior = self.companhias[c].mandada;
         // A corneta toca para o capitão (ou para o segundo, se o capitão não pode).
-        let simples = ordem.filas == anterior.filas && ordem.espaco == anterior.espaco && ordem.giro == 0.0;
+        let simples = ordem.ensaiada || ordem.filas == anterior.filas && ordem.espaco == anterior.espaco && ordem.giro == 0.0;
         let movimento = simples
             || (ordem.v, ordem.esforco, ordem.empurra, ordem.persegue)
                 != (anterior.v, anterior.esforco, anterior.empurra, anterior.persegue);
         let comp = &mut self.companhias[c];
         comp.mandadas += 1;
-        comp.mandada = crate::comando::Ordem { giro: 0.0, interrompe: false, ..ordem };
-        let recado = Recado { ordem, num: comp.mandadas, movimento, forma: !simples };
+        comp.mandada = crate::comando::Ordem { giro: 0.0, interrompe: false, anda: 0.0, ensaiada: false, v: if ordem.anda > 0.0 { 0.0 } else { ordem.v }, ..ordem };
+        let mudo = self.mudo || ordem.ensaiada;
+        let recado = Recado { ordem, num: comp.mandadas, movimento, forma: !simples || ordem.ensaiada, mudo };
         if simples {
             let alvo = self.comandante(c).unwrap_or(self.companhias[c].capitao as usize);
             let (dx, dy) = (self.x[alvo] - self.x[g], self.y[alvo] - self.y[g]);
             let d = (dx * dx + dy * dy).sqrt();
             self.toques.push(Toque { chega: self.tempo() + d / SOM, companhia: c as u16, recado, de_x: self.x[g], de_y: self.y[g] });
-            self.avisar_de(c, "corneta tocada");
+            if !mudo {
+                self.avisar_de(c, "corneta tocada");
+            }
             Ok("corneta")
         } else {
             self.mensageiros.push(Mensageiro { x: self.x[g], y: self.y[g], companhia: c as u16, recado, estado: Viagem::ACaminho });
-            self.avisar_de(c, "mensageiro saiu");
+            if !mudo {
+                self.avisar_de(c, "mensageiro saiu");
+            }
             Ok("mensageiro")
         }
     }
@@ -205,6 +224,13 @@ impl Batalha {
             if k != NENHUM && self.apto(k as usize) && self.ordem_versao[k as usize] > self.companhias[c].toque_versao {
                 self.companhias[c].toque_versao = self.ordem_versao[k as usize];
                 self.companhias[c].toque_ate = agora + DURA_TOQUE;
+                let v = self.ordem_versao[k as usize] as usize;
+                if self.companhias[c].ordens[v].ensaiada {
+                    let (de_x, de_y) = (self.x[k as usize], self.y[k as usize]);
+                    for (alvo, recado) in std::mem::take(&mut self.companhias[c].chama) {
+                        self.toques.push(Toque { chega: agora, companhia: alvo, recado, de_x, de_y });
+                    }
+                }
             }
             let e = self.companhias[c].estandarte;
             if e != NENHUM && !self.apto(e as usize) {
@@ -263,7 +289,9 @@ impl Batalha {
                 true => "ninguém ouviu a corneta (barulho, ou quem devia ouvir caiu)".to_string(),
                 false => format!("corneta ouvida por {}", quem.join(", ")),
             };
-            self.avisar_de(c, &texto);
+            if !t.recado.mudo {
+                self.avisar_de(c, &texto);
+            }
             false
         });
         self.toques = toques;
@@ -307,7 +335,9 @@ impl Batalha {
                     }
                 }
                 let contou = contou.len();
-                self.avisar_de(c, &format!("mensageiro chegou e contou a {contou}"));
+                if !self.mensageiros[m].recado.mudo {
+                    self.avisar_de(c, &format!("mensageiro chegou e contou a {contou}"));
+                }
                 continue;
             }
             self.mensageiros[m].x += dx / d * V_MENSAGEIRO * crate::DT;

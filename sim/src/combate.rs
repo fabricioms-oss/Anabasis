@@ -28,6 +28,24 @@ pub const MOTIVO_GOLPE: u8 = 3;
 
 // ---------- Lança ----------
 
+/// Alcance da arma: a lança pela fórmula abaixo; a espada, lâmina mais braço e meio passo (estimativa).
+pub fn alcance_de(e: &ficha::Equipamento) -> f32 {
+    match e.arma {
+        ficha::Arma::Lanca => alcance(e.lanca_m),
+        ficha::Arma::Espada => e.lanca_m + 0.45,
+    }
+}
+/// Espada contra lança: golpe mais rápido, recuperação menor e mais vontade de golpear de perto.
+/// Multiplicadores: estimativa.
+pub const ESPADA_TEMPO: f32 = 0.65;
+pub const ESPADA_TAXA: f32 = 1.6;
+/// Com o inimigo por dentro da ponta (menos que isto, m), a lança quase não trabalha. Estimativas.
+pub const PERTO_DEMAIS: f32 = 0.8;
+pub const LANCA_PERTO: f32 = 0.35;
+/// O scutum cobre do ombro ao joelho: defende mais e deixa menos perna e tronco à mostra. Estimativa.
+pub const DEFESA_SCUTUM: f32 = 0.78;
+pub const REGIAO_SCUTUM: [f32; REGIOES] = [0.36, 0.14, 0.04, 0.20, 0.10, 0.16];
+
 /// Alcance da ponta a partir do centro do corpo: a parte da lança à frente da mão mais o braço
 /// estendido. A lança do hoplita tinha de 2 a 3 m e a mão ficava a 1/4 ou 1/3 do comprimento a partir
 /// da base, o que dava cerca de 1,5 a 1,8 m de alcance (Bardunias); o braço soma cerca de 0,4 m.
@@ -127,6 +145,21 @@ fn sortear(s: &mut ficha::sorteio::Sorteio, pesos: &[f32; REGIOES]) -> usize {
 }
 
 impl Batalha {
+    /// Quanto a arma está estendida: 0 em guarda, 1 no fim da estocada, -1 em descanso, longe do inimigo.
+    pub fn avanco_da_arma(&self, i: usize) -> f32 {
+        let ritmo = if self.fichas[i].equipamento.arma == ficha::Arma::Espada { ESPADA_TEMPO } else { 1.0 };
+        match self.acao[i] {
+            ESTOCADA => (1.0 - self.acao_t[i] / (T_ESTOCADA * ritmo)).clamp(0.0, 1.0),
+            RECUPERACAO => (self.acao_t[i] / (T_RECUPERA * ritmo)).clamp(0.0, 1.0),
+            _ if self.alerta[i] => 0.0,
+            _ => -1.0,
+        }
+    }
+
+    pub fn perna_ferida(&self, i: usize) -> f32 {
+        self.ferida[i][PERNA_ESQ].max(self.ferida[i][PERNA_DIR]).min(1.0)
+    }
+
     /// Primeiro corpo em pé na linha da lança de i (direção d, até `alcance`), e a que distância.
     pub(crate) fn primeiro_na_linha(&self, i: usize, dx: f32, dy: f32, alcance: f32) -> Option<(usize, f32)> {
         let mut melhor: Option<(usize, f32)> = None;
@@ -165,7 +198,9 @@ impl Batalha {
         let mut s = ficha::sorteio::Sorteio::novo(
             self.semente ^ 0xC0FFEE ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (self.passo << 24),
         );
-        let alc = alcance(self.fichas[i].equipamento.lanca_m);
+        let alc = self.alcance[i];
+        let espada = self.fichas[i].equipamento.arma == ficha::Arma::Espada;
+        let ritmo = if espada { ESPADA_TEMPO } else { 1.0 };
         match a.acao {
             ESTOCADA => {
                 a.tempo -= DT;
@@ -178,7 +213,7 @@ impl Batalha {
                         }
                     }
                     a.acao = RECUPERACAO;
-                    a.tempo = T_RECUPERA;
+                    a.tempo = T_RECUPERA * ritmo;
                 }
             }
             RECUPERACAO => {
@@ -192,16 +227,17 @@ impl Batalha {
                 // Em guarda: estoca se o inimigo escolhido pela mente estiver ao alcance e a linha livre.
                 if self.quer_golpe[i] {
                     let (dx, dy) = (self.mira_x[i], self.mira_y[i]);
-                    if let Some((j, _)) = self.primeiro_na_linha(i, dx, dy, alc) {
+                    if let Some((j, d)) = self.primeiro_na_linha(i, dx, dy, alc) {
                         let f = &self.fichas[i].tracos;
                         let vontade = TAXA_GOLPE
+                            * if espada { ESPADA_TAXA } else if d < PERTO_DEMAIS { LANCA_PERTO } else { 1.0 }
                             * (0.5 + 0.5 * f.coragem)
                             * (1.0 - self.medo[i])
                             * (1.0 + self.raiva[i])
                             * (1.0 - 0.5 * self.cansaco[i]);
                         if self.lado[j] != self.lado[i] && s.unif() < vontade * DT {
                             a.acao = ESTOCADA;
-                            a.tempo = T_ESTOCADA;
+                            a.tempo = T_ESTOCADA * ritmo;
                             a.dir_x = dx;
                             a.dir_y = dy;
                             a.estocou = true;
@@ -222,14 +258,15 @@ impl Batalha {
             && self.condicao[j] == CONSCIENTE
             && self.fuga[j] == 0
             && self.ferida[j][BRACO_ESQ] < MEMBRO_INUTIL;
+        let scutum = self.fichas[j].equipamento.escudo == ficha::Escudo::Scutum;
         let mut p = ACERTO_BASE * (0.5 + ti.treino) / (0.5 + tj.treino);
         if defende {
-            p *= 1.0 - DEFESA_FRENTE;
+            p *= 1.0 - if scutum { DEFESA_SCUTUM } else { DEFESA_FRENTE };
         }
         if s.unif() >= p {
             return None;
         }
-        let regiao = sortear(s, if de_frente { &REGIAO_FRENTE } else { &REGIAO_COSTAS });
+        let regiao = sortear(s, if de_frente && scutum { &REGIAO_SCUTUM } else if de_frente { &REGIAO_FRENTE } else { &REGIAO_COSTAS });
         if s.unif() < ARMADURA[regiao] {
             return None;
         }

@@ -69,6 +69,10 @@ pub struct Ordem {
     pub interrompe: bool,
     /// Para que lado abrem os blocos de trás quando a frente alarga: -1 esquerda, 1 direita, 0 os dois.
     pub abre: i8,
+    /// Para depois de andar isto, m (0: sem limite).
+    pub anda: f32,
+    /// Manobra ensaiada: a corneta basta, mesmo mudando a forma.
+    pub ensaiada: bool,
 }
 
 impl Ordem {
@@ -111,9 +115,30 @@ pub struct Companhia {
     pub giro_resta: f32,
     /// Homens da companhia na formação.
     pub homens: u32,
+    /// Tropa (`cenario`), linha de batalha (0 é a da frente) e se guarda sozinha a distância da linha à frente.
+    pub tropa: u8,
+    pub linha: u8,
+    pub acompanha: bool,
+    /// Entrando no lugar de outra linha: só avança com o corredor livre.
+    pub entra: bool,
+    /// De onde começou a ordem de andar uma distância.
+    pub partiu: (f32, f32),
+    /// Companhias para quem repete o toque quando aprende a manobra ensaiada (`doutrina.rs`).
+    pub chama: Vec<(u16, crate::sinal::Recado)>,
 }
 
 impl Companhia {
+    /// Já andou o que a ordem mandava?
+    pub fn chegou(&self, o: &Ordem) -> bool {
+        let d = (self.ox - self.partiu.0) * self.fx + (self.oy - self.partiu.1) * self.fy;
+        o.anda > 0.0 && d * o.v.signum() >= o.anda
+    }
+
+    /// Velocidade da ordem agora: zero se já andou a distância.
+    pub fn v_agora(&self, o: &Ordem) -> f32 {
+        if self.chegou(o) { 0.0 } else { o.v }
+    }
+
     pub fn ordem(&self) -> &Ordem {
         &self.ordens[self.versao as usize]
     }
@@ -203,6 +228,7 @@ impl Batalha {
         let comp = &mut self.companhias[c];
         comp.versao = v;
         comp.mandada = Ordem { giro: 0.0, interrompe: false, ..ordem };
+        comp.partiu = (comp.ox, comp.oy);
         comp.giro_resta = ordem.giro;
         for i in 0..self.homens() {
             if self.companhia[i] as usize == c {
@@ -235,7 +261,9 @@ impl Batalha {
             let s = &mut soma[c as usize];
             (s.0, s.1, s.2) = (s.0 + px, s.1 + py, s.2 + 1);
             let o = comp.ordem();
-            if o.em_blocos() && (self.lugar[i] as usize) < (comp.homens as usize).div_ceil(o.filas as usize) * FILAS_POR_COMPANHIA {
+            // A tropa dos cenários usa sempre a metade da frente, para não andar de lado ao dobrar.
+            let filas = if comp.tropa != 0 { 2 * FILAS_POR_COMPANHIA } else { o.filas as usize };
+            if (o.em_blocos() || comp.tropa != 0) && (self.lugar[i] as usize) < (comp.homens as usize).div_ceil(filas) * FILAS_POR_COMPANHIA {
                 let s = &mut frente[c as usize];
                 (s.0, s.1, s.2) = (s.0 + px, s.1 + py, s.2 + 1);
             }
@@ -251,6 +279,10 @@ impl Batalha {
                     let o = comp.ordem();
                     let (giro, fica) = (o.giro, if o.interrompe { 0.0 } else { 1.0 });
                     comp.giro_resta = giro + fica * comp.giro_resta;
+                    let (o, a) = (comp.ordens[comp.versao as usize], comp.ordens[comp.versao as usize - 1]);
+                    if o.anda != a.anda || o.v != a.v {
+                        comp.partiu = (comp.ox, comp.oy);
+                    }
                 }
             }
         }
@@ -283,8 +315,9 @@ impl Batalha {
                     comp.giro_resta = 0.0;
                 }
             }
-            comp.ox += comp.fx * o.v * DT;
-            comp.oy += comp.fy * o.v * DT;
+            let v = comp.v_agora(&o);
+            comp.ox += comp.fx * v * DT;
+            comp.oy += comp.fy * v * DT;
         }
         self.soma_companhia = soma;
         if self.passo.is_multiple_of(crate::HZ as u64) {
@@ -300,7 +333,7 @@ impl Batalha {
     fn talvez_dividir(&mut self, c: usize) {
         let comp = &self.companhias[c];
         let o = *comp.ordem();
-        if o.filas as usize != 2 * FILAS_POR_COMPANHIA || comp.segundo == NENHUM || !self.apto(comp.segundo as usize) {
+        if o.filas as usize != 2 * FILAS_POR_COMPANHIA || comp.segundo == NENHUM || (comp.tropa != 0 && comp.tropa != crate::cenario::AFRICANO) || !self.apto(comp.segundo as usize) {
             return;
         }
         let corte = (comp.homens as usize).div_ceil(o.filas as usize) * FILAS_POR_COMPANHIA;
@@ -383,7 +416,7 @@ impl Batalha {
         // trás desce primeiro. Assim os blocos passam inteiros, sem se atravessar.
         let (adiante, lateral) = (cx * comp.fx + cy * comp.fy, cx * comp.fy - cy * comp.fx);
         let longe = 1.5 * K_LUGAR;
-        if o.em_blocos() && adiante.abs() > longe && lateral.abs() > longe {
+        if (o.em_blocos() || o.ensaiada) && adiante.abs() > longe && lateral.abs() > longe {
             if adiante > 0.0 {
                 (cx, cy) = (comp.fy * lateral, -comp.fx * lateral);
             } else {
@@ -391,14 +424,14 @@ impl Batalha {
             }
         }
         let m = (cx * cx + cy * cy).sqrt();
-        let teto = if o.em_blocos() && m > 2.0 * K_LUGAR { V_EVOLUCAO } else { V_AJUSTE };
+        let teto = if (o.em_blocos() || o.ensaiada) && m > 2.0 * K_LUGAR { V_EVOLUCAO } else { V_AJUSTE };
         if m > teto {
             cx *= teto / m;
             cy *= teto / m;
         }
         Some(OrdemDoHomem {
             frente: (comp.fx, comp.fy),
-            v: o.v,
+            v: comp.v_agora(o),
             esforco: o.esforco,
             empurra: o.empurra,
             persegue: o.persegue,
@@ -464,6 +497,8 @@ impl Batalha {
                 persegue: true,
                 interrompe: false,
                 abre: 0,
+                anda: 0.0,
+                ensaiada: false,
             };
             self.companhias.push(Companhia {
                 lado,
@@ -485,6 +520,12 @@ impl Batalha {
                 fx,
                 fy,
                 giro_resta: 0.0,
+                tropa: 0,
+                linha: 0,
+                acompanha: false,
+                entra: false,
+                partiu: (0.0, 0.0),
+                chama: Vec::new(),
                 homens: (0..fundo).map(|f| (col0..col1).filter(|&c| base + f * largura + c < base + n).count()).sum::<usize>() as u32,
             });
             col0 = col1;

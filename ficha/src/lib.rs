@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub mod sorteio;
 
 /// Versão do formato de arquivo. Subir quando um campo mudar de sentido.
-pub const VERSAO_FORMATO: u32 = 2;
+pub const VERSAO_FORMATO: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Homem {
@@ -49,6 +49,26 @@ pub struct Equipamento {
     pub escudo_kg: f32,
     pub escudo_diametro_m: f32,
     pub armadura_kg: f32,
+    #[serde(default)]
+    pub arma: Arma,
+    #[serde(default)]
+    pub escudo: Escudo,
+}
+
+/// Arma de mão. `lanca_m` e `lanca_kg` valem para a arma, seja qual for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Arma {
+    #[default]
+    Lanca,
+    Espada,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Escudo {
+    #[default]
+    Redondo,
+    /// Escudo longo romano: 2,5 por 4 pés (Políbio 6.23), cerca de 0,75 por 1,2 m.
+    Scutum,
 }
 
 impl Equipamento {
@@ -61,7 +81,34 @@ impl Equipamento {
             escudo_kg: 6.0,
             escudo_diametro_m: 0.8,
             armadura_kg: 8.0,
+            arma: Arma::Lanca,
+            escudo: Escudo::Redondo,
         }
+    }
+
+    /// Hastatus ou príncipe: scutum, gládio, elmo e proteção de tronco (Políbio 6.23). O pilo ainda não
+    /// existe no jogo. Pesos: estimativa.
+    pub fn legionario() -> Self {
+        Equipamento {
+            nome: "legionário".into(),
+            lanca_m: 0.75,
+            lanca_kg: 1.0,
+            escudo_kg: 8.0,
+            escudo_diametro_m: 0.75,
+            armadura_kg: 10.0,
+            arma: Arma::Espada,
+            escudo: Escudo::Scutum,
+        }
+    }
+
+    /// Triário: como os outros, com a lança (hasta) no lugar do pilo (Políbio 6.23).
+    pub fn triario() -> Self {
+        Equipamento { nome: "triário".into(), lanca_m: 2.3, lanca_kg: 1.5, arma: Arma::Lanca, ..Self::legionario() }
+    }
+
+    /// Africano: lança, escudo redondo e armadura romana tomada.
+    pub fn africano() -> Self {
+        Equipamento { nome: "africano".into(), lanca_m: 2.4, lanca_kg: 1.5, escudo_kg: 7.0, armadura_kg: 10.0, ..Self::infantaria_generica() }
     }
 
     pub fn massa_kg(&self) -> f32 {

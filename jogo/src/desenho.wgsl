@@ -20,6 +20,8 @@ struct Saida {
     @location(2) carga: f32,
     @location(3) medo: f32,
     @location(4) sangue: f32,
+    /// Fase do passo, avanço da arma (-1: em descanso), giro da cabeça, perna ferida.
+    @location(5) @interpolate(flat) aux: vec4<f32>,
 };
 
 @vertex
@@ -31,6 +33,7 @@ fn vs(
     @location(3) carga: f32,
     @location(4) medo: f32,
     @location(5) sangue: f32,
+    @location(6) aux: vec4<f32>,
 ) -> Saida {
     var cantos = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
@@ -49,7 +52,17 @@ fn vs(
     }
     let m = max(meia, vec2<f32>(menor / cam.escala));
     // x local: para a frente (ou dos pés à cabeça); y local: para a direita.
-    let local = c * m;
+    var local = c * m;
+    if (cam.escala >= 6.0) {
+        // De perto cabe a arma: a lança passa 2 m à frente e 0,8 m atrás.
+        if (caido) {
+            local = c * vec2<f32>(0.95, 0.95);
+        } else if (((estado >> 13u) & 7u) == 1u || ((estado >> 13u) & 7u) == 2u) {
+            local = vec2<f32>(0.45, 0.0) + c * vec2<f32>(0.90, 0.75);
+        } else {
+            local = vec2<f32>(0.60, 0.0) + c * vec2<f32>(1.45, 0.75);
+        }
+    }
     let direita = vec2<f32>(d.y, -d.x);
     let mundo = p + d * local.x + direita * local.y;
     let ndc = (mundo - cam.centro) * cam.escala * 2.0 / cam.tela;
@@ -60,16 +73,12 @@ fn vs(
     o.carga = carga;
     o.medo = medo;
     o.sangue = sangue;
+    o.aux = aux;
     return o;
 }
 
 fn sd_elipse(p: vec2<f32>, r: vec2<f32>) -> f32 {
     return (length(p / r) - 1.0) * min(r.x, r.y);
-}
-
-fn sd_capsula(p: vec2<f32>, meio: f32, r: f32) -> f32 {
-    let q = vec2<f32>(p.x - clamp(p.x, -meio, meio), p.y);
-    return length(q) - r;
 }
 
 @fragment
@@ -138,26 +147,124 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     }
 
     if (cam.escala < 6.0) {
-        return vec4<f32>(cor, 1.0);
+        return vec4<f32>(cor * cor, 1.0);
     }
 
     let p = i.local;
-    var d: f32;
-    var cabeca: f32;
-    if (caido) {
-        cabeca = length(p - vec2<f32>(0.78, 0.0)) - 0.11;
-        d = min(sd_capsula(p, 0.70, 0.16), cabeca);
-    } else {
-        cabeca = length(p - vec2<f32>(0.04, 0.0)) - 0.10;
-        d = min(sd_elipse(p, vec2<f32>(0.13, 0.23)), cabeca);
-    }
     let px = 1.0 / cam.escala;
-    let alfa = clamp(0.5 - d / px, 0.0, 1.0);
-    if (alfa <= 0.0) {
+    let tropa = (i.estado >> 13u) & 7u;
+    let romano = tropa >= 1u && tropa <= 3u;
+    let espada = tropa == 1u || tropa == 2u;
+    let morto = condicao == 2u;
+    // A meia distância a cor do lado manda; de perto, o linho aparece.
+    let tinge = mix(0.95, 0.5, clamp((cam.escala - 12.0) / 30.0, 0.0, 1.0));
+    var lado_cor = select(vec3<f32>(0.16, 0.30, 0.72), vec3<f32>(0.70, 0.16, 0.12), lado == 1u);
+    if (escolhida) {
+        lado_cor = vec3<f32>(0.15, 0.85, 0.30);
+    }
+    let sombra = select(1.0, 0.5, morto);
+    // Linho tingido pela cor de lado e estado; nos modos de leitura, a cor do modo inteira.
+    var tunica = select(mix(vec3<f32>(0.72, 0.66, 0.54), cor, tinge), cor, cam.modo != 0u);
+    if (morto) {
+        tunica = mix(tunica, lado_cor, 0.3) * 0.6;
+    }
+    let pele = vec3<f32>(0.62, 0.43, 0.31) * sombra;
+    let bronze = vec3<f32>(0.76, 0.60, 0.30) * sombra;
+    let ferro = vec3<f32>(0.72, 0.74, 0.78) * sombra;
+    let madeira = vec3<f32>(0.36, 0.25, 0.14) * sombra;
+    var f = vec4<f32>(0.0);
+
+    if (caido) {
+        // Deitado: pernas que puxam quando rasteja, escudo largado ao lado.
+        let puxa = 0.10 * sin(i.aux.x);
+        if (romano) {
+            f = sobre(f, sd_caixa(p - vec2<f32>(0.05, -0.52), vec2<f32>(0.56, 0.32), 0.10), lado_cor * 0.8 * sombra, px);
+            f = sobre(f, sd_caixa(p - vec2<f32>(0.05, -0.52), vec2<f32>(0.16, 0.06), 0.04), bronze * 0.8, px);
+        } else {
+            f = sobre(f, length(p - vec2<f32>(0.05, -0.50)) - 0.42, lado_cor * 0.8 * sombra, px);
+            f = sobre(f, length(p - vec2<f32>(0.05, -0.50)) - 0.08, bronze * 0.8, px);
+        }
+        f = sobre(f, sd_segmento(p, vec2<f32>(-0.10, 0.09), vec2<f32>(-0.82 + puxa, 0.15), 0.07), pele, px);
+        f = sobre(f, sd_segmento(p, vec2<f32>(-0.10, -0.09), vec2<f32>(-0.82 - puxa, -0.13), 0.07), pele, px);
+        f = sobre(f, sd_segmento(p, vec2<f32>(0.45, 0.18), vec2<f32>(0.62 - puxa, 0.42), 0.05), pele, px);
+        f = sobre(f, sd_segmento(p, vec2<f32>(-0.10, 0.0), vec2<f32>(0.42, 0.0), 0.19), tunica, px);
+        f = sobre(f, length(p - vec2<f32>(0.76, 0.0)) - 0.11, bronze, px);
+    } else {
+        // Sombra no chão.
+        f = vec4<f32>(0.0, 0.0, 0.0, 0.35 * clamp(1.0 - length(p) / 0.42, 0.0, 1.0));
+        let passo = 0.24 * sin(i.aux.x);
+        let manca = 1.0 - i.aux.w;
+        f = sobre(f, sd_elipse(p - vec2<f32>(passo, 0.10), vec2<f32>(0.14, 0.055)), madeira, px);
+        f = sobre(f, sd_elipse(p - vec2<f32>(-passo * manca, -0.10), vec2<f32>(0.14, 0.055)), madeira, px);
+        let pronto = i.aux.y >= 0.0;
+        let golpe = max(i.aux.y, 0.0);
+        let mao = vec2<f32>(0.22 + 0.42 * golpe, 0.27 - 0.10 * golpe);
+        // Braço da arma e arma. Longe da luta a lança fica em pé: de cima, só a ponta.
+        f = sobre(f, sd_segmento(p, vec2<f32>(0.0, 0.21), mao, 0.055), pele, px);
+        if (espada) {
+            if (pronto) {
+                f = sobre(f, sd_segmento(p, mao, mao + vec2<f32>(0.62, -0.04), 0.024), ferro, px);
+            }
+        } else if (pronto) {
+            f = sobre(f, sd_segmento(p, mao - vec2<f32>(0.95, 0.0), mao + vec2<f32>(1.22, -0.04), 0.018), madeira, px);
+            f = sobre(f, sd_segmento(p, mao + vec2<f32>(1.12, -0.036), mao + vec2<f32>(1.32, -0.043), 0.028), ferro, px);
+        } else {
+            f = sobre(f, length(p - mao) - 0.035, ferro, px);
+        }
+        // Tronco, com sangue se ferido.
+        f = sobre(f, sd_elipse(p, vec2<f32>(0.15, 0.25)), tunica, px);
+        if (romano || tropa == 4u) {
+            f = sobre(f, sd_elipse(p, vec2<f32>(0.11, 0.15)), mix(tunica, ferro * 0.7, 1.05 - tinge), px);
+        }
+        if (ferido) {
+            f = sobre(f, sd_elipse(p - vec2<f32>(0.05, 0.13), vec2<f32>(0.07, 0.08)), vec3<f32>(0.42, 0.02, 0.02), px);
+        }
+        // Escudo no braço esquerdo, visto de cima: o scutum é largo e curvo, o redondo é um arco mais aberto.
+        let e = p - vec2<f32>(0.30, -0.10);
+        if (romano) {
+            let arco = abs(length(e - vec2<f32>(-0.42, 0.0)) - 0.45) - 0.032;
+            f = sobre(f, max(arco, max(abs(e.y) - 0.37, -0.25 - e.x)), lado_cor, px);
+            f = sobre(f, length(e - vec2<f32>(0.06, 0.0)) - 0.055, bronze, px);
+        } else {
+            let arco = abs(length(e - vec2<f32>(-0.75, 0.0)) - 0.80) - 0.032;
+            f = sobre(f, max(arco, max(abs(e.y) - 0.45, -0.25 - e.x)), lado_cor, px);
+            f = sobre(f, length(e - vec2<f32>(0.07, 0.0)) - 0.05, bronze, px);
+        }
+        // Cabeça virada para onde olha; penas do elmo romano.
+        let c = cos(i.aux.z);
+        let s = sin(i.aux.z);
+        let q0 = p - vec2<f32>(0.04, 0.0);
+        let q = vec2<f32>(q0.x * c - q0.y * s, q0.x * s + q0.y * c);
+        f = sobre(f, sd_elipse(q - vec2<f32>(0.07, 0.0), vec2<f32>(0.06, 0.05)), pele, px);
+        f = sobre(f, sd_elipse(q, vec2<f32>(0.115, 0.095)), bronze, px);
+        if (romano) {
+            f = sobre(f, sd_segmento(q, vec2<f32>(-0.08, 0.0), vec2<f32>(0.05, 0.0), 0.022), select(vec3<f32>(0.12, 0.08, 0.10), vec3<f32>(0.92, 0.92, 0.90), posto == 1u), px);
+        }
+        if (((i.estado >> 11u) & 1u) == 1u) {
+            f = sobre(f, sd_caixa(p - vec2<f32>(0.0, 0.42), vec2<f32>(0.05, 0.30), 0.01), vec3<f32>(0.85, 0.70, 0.20), px);
+        }
+    }
+    if (f.a <= 0.01) {
         discard;
     }
-    if (cabeca < 0.0) {
-        cor = cor * 1.25 + vec3<f32>(0.05, 0.05, 0.05);
-    }
-    return vec4<f32>(cor, alfa);
+    let final_cor = f.rgb / f.a;
+    // As cores foram escolhidas para o olho; a tela espera luz linear.
+    return vec4<f32>(final_cor * final_cor, f.a);
+}
+
+/// Põe uma forma por cima do que já foi desenhado (cor pré-multiplicada).
+fn sobre(f: vec4<f32>, d: f32, cor: vec3<f32>, px: f32) -> vec4<f32> {
+    let a = clamp(0.5 - d / px, 0.0, 1.0);
+    return vec4<f32>(cor * a, a) + f * (1.0 - a);
+}
+
+fn sd_segmento(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let pa = p - a;
+    let ba = b - a;
+    return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - r;
+}
+
+fn sd_caixa(p: vec2<f32>, meio: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - meio + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }

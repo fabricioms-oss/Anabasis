@@ -47,6 +47,10 @@ pub const PESO_PRESSAO: f32 = 0.3;
 /// teste de contágio (1d.0): com 2,0 a disciplina quase não fazia diferença; com 4,0 até os muito
 /// disciplinados debandavam.
 pub const PESO_FUGA_PERTO: f32 = 3.0;
+/// Quem foge e não é da companhia dele pesa menos; e a fração conta sobre pelo menos estes vizinhos, para
+/// um homem só, correndo ao lado de quem tem pouca gente perto, não valer por todos. Estimativas.
+pub const ESTRANHO: f32 = 0.35;
+pub const VIZINHOS_CHEIO: u32 = 6;
 /// Fração dos companheiros à vista (15 m) fugindo. Estimativa.
 pub const PESO_FUGA_VISTA: f32 = 0.8;
 /// Fração dos companheiros à vista caídos, desmaiados ou mortos. Estimativa.
@@ -102,6 +106,16 @@ pub const ALIVIO_RAIVA: f32 = 0.3;
 /// Quanto a coragem (0 a 1) encurta a distância em que o homem para para lutar, em fração do alcance da
 /// lança. Estimativa.
 pub const PERTO_CORAGEM: f32 = 0.4;
+
+/// Quanto o homem que espera se afasta do lugar exato, m; quanto a coragem o adianta e o medo o atrasa, m;
+/// e até quanto vira a cabeça, rad. Estimativas.
+pub const INQUIETO_M: f32 = 0.35;
+pub const CORAGEM_M: f32 = 0.5;
+pub const MEDO_M: f32 = 1.2;
+pub const OLHA_RAD: f32 = 1.2;
+
+/// Quem foge no meio de companheiros firmes passa a esta velocidade, m/s. Estimativa.
+pub const V_PASSA: f32 = 2.0;
 
 /// Medo acima do qual o homem foge: 0,45 com disciplina 0 até 0,9 com disciplina 1. Estimativa.
 pub fn limiar_fuga(disciplina: f32) -> f32 {
@@ -170,6 +184,8 @@ pub(crate) struct Pensamento {
     pub recuo: u8,
     /// Versão da ordem da companhia que ele passa a seguir (2c); 0 se nada mudou.
     pub aprende: u16,
+    pub olha: f32,
+    pub alerta: bool,
 }
 
 /// Resumo de uma célula de 5 m para um lado.
@@ -238,6 +254,16 @@ impl Campo {
         } else {
             self.montar_ruido();
         }
+    }
+
+    /// Companheiros firmes (sem fugir) e caídos na célula deste ponto; zero fora do campo.
+    pub fn no_caminho(&self, x: f32, y: f32, lado: usize) -> u32 {
+        if x < self.x0 || y < self.y0 || x >= self.x0 + self.larg as f32 * CELULA_CAMPO || y >= self.y0 + self.alt as f32 * CELULA_CAMPO {
+            return 0;
+        }
+        let (gx, gy) = self.celula_de(x, y);
+        let c = &self.celulas[gy * self.larg + gx][lado];
+        (c.em_pe - c.fugindo + c.caidos) as u32
     }
 
     /// Barulho no ponto: o fundo mais o de quem luta. Sem companhias, só o fundo.
@@ -330,6 +356,8 @@ impl Batalha {
                 mira_y: self.mira_y[i],
                 recuo: self.recuo[i],
                 aprende: 0,
+            olha: self.olha[i],
+            alerta: self.alerta[i],
             };
         }
         let mut p = Pensamento {
@@ -345,6 +373,8 @@ impl Batalha {
             mira_y: 0.0,
             recuo: 0,
             aprende: 0,
+            olha: self.olha[i],
+            alerta: self.alerta[i],
         };
         if self.postura[i] == CAIDO || self.condicao[i] != CONSCIENTE {
             p.fuga = 0;
@@ -369,6 +399,7 @@ impl Batalha {
 
         // Vizinhos imediatos: quantos companheiros, quantos fugindo, quantos amigos.
         let (mut companheiros, mut fugindo) = (0u32, 0u32);
+        let mut contagio = 0.0f32;
         let mut frente_recua = false;
         let mut tem_frente = false;
         // Quanto o companheiro da frente deixa andar: velocidade dele mais a folga até a distância da ordem.
@@ -387,6 +418,7 @@ impl Batalha {
                 }
                 if self.fuga[j] != 0 {
                     fugindo += 1;
+                    contagio += if self.companhia[j] == self.companhia[i] { 1.0 } else { ESTRANHO };
                 }
                 // Companheiro logo à frente (na direção da ordem), recuando.
                 let adiante = -(dx * ux + dy * uy);
@@ -421,7 +453,8 @@ impl Batalha {
         // Inimigo mais perto à frente (só procura quando há inimigo à vista).
         let mut dist_inimigo = f32::MAX;
         let mut flanco = false;
-        let alcance = crate::combate::alcance(self.fichas[i].equipamento.lanca_m);
+        let alcance = self.alcance[i];
+        let mut alcance_dele = alcance;
         let mut mira: Option<(f32, f32, f32)> = None;
         let mut perseguido: Option<(f32, f32, f32)> = None;
         let mut firme: Option<(f32, f32, f32)> = None;
@@ -440,6 +473,7 @@ impl Batalha {
                 } else {
                     if d > 1e-3 && firme.is_none_or(|(_, _, m)| d < m) {
                         firme = Some((dx / d, dy / d, d));
+                        alcance_dele = self.alcance[j];
                     }
                     flanco |= d < DIST_FREIO && dx * ux + dy * uy < COS_FLANCO * d;
                     if dx * ux + dy * uy > 0.0 {
@@ -496,7 +530,7 @@ impl Batalha {
         let recuo = (-((self.vx[i] - self.alvo_vx[i]) * self.fx[i] + (self.vy[i] - self.alvo_vy[i]) * self.fy[i])).max(0.0);
         let ameaca = PESO_DOR * self.dor[i]
             + PESO_PRESSAO * ((self.carga_peito[i] - 300.0).max(0.0) / 1000.0)
-            + PESO_FUGA_PERTO * (fugindo as f32 / companheiros.max(1) as f32)
+            + PESO_FUGA_PERTO * (contagio / companheiros.max(VIZINHOS_CHEIO) as f32)
             + PESO_FUGA_VISTA * (meus.fugindo as f32 / meus.em_pe.max(1) as f32)
             + PESO_QUEDA * (meus.caidos as f32 / vistos)
             + if dist_inimigo < DIST_FREIO { PESO_INIMIGO } else { 0.0 }
@@ -544,16 +578,39 @@ impl Batalha {
                     (dx, dy) = (ax / d, ay / d);
                 }
             }
-            p.alvo_vx = dx * V_CORRIDA;
-            p.alvo_vy = dy * V_CORRIDA;
+            // Vê companheiros parados no caminho e desvia para onde há menos gente (até 10 m para cada lado).
+            let livre = |l: f32| {
+                [5.0f32, 10.0].iter().map(|&a| self.campo.no_caminho(xi + dx * a + dy * l, yi + dy * a - dx * l, lado)).sum::<u32>()
+            };
+            let reto = livre(0.0);
+            // Já no meio deles, sai pelo caminho mais curto.
+            if reto > 3 && companheiros - fugindo < 3 {
+                let (n, l) = [5.0f32, -5.0, 10.0, -10.0].iter().map(|&l| (livre(l), l)).min_by_key(|&(n, _)| n).expect("lados");
+                if n < reto {
+                    let (ax, ay) = (dx * 5.0 + dy * l, dy * 5.0 - dx * l);
+                    let m = (ax * ax + ay * ay).sqrt();
+                    (dx, dy) = (ax / m, ay / m);
+                }
+            }
+            // Em cima de um companheiro, freia e força passagem em vez de derrubar.
+            // Caído bem no caminho: passa por cima com cuidado, senão cada queda derruba a fila inteira.
+            let caido_no_caminho = if dx * ux + dy * uy > 0.0 { caido_perto } else { caido_atras };
+            let v = if caido_no_caminho {
+                V_CUIDADO
+            } else if companheiros > fugindo {
+                V_PASSA
+            } else {
+                V_CORRIDA
+            };
+            p.alvo_vx = dx * v;
+            p.alvo_vy = dy * v;
             p.esforco = 1.0;
             p.empurra = true;
             return p;
         }
 
         // Pulso de luta: recua para fora do alcance, descansa e volta.
-        let alcance_inimigo = alcance; // mesma lança dos dois lados na etapa 1
-        let em_contato = dist_frente < alcance_inimigo + FOLGA_PAUSA;
+        let em_contato = dist_frente < alcance_dele.max(alcance) + FOLGA_PAUSA;
         let precisa = self.cansaco[i] > CANSACO_PAUSA || p.medo > MEDO_PAUSA * limiar || self.dor[i] > DOR_PAUSA;
         let descansado =
             self.cansaco[i] < CANSACO_VOLTA && p.medo < MEDO_VOLTA * limiar && self.dor[i] < DOR_PAUSA;
@@ -562,6 +619,10 @@ impl Batalha {
         } else {
             (!descansado || frente_recua) as u8
         };
+        // A ordem de recuar vale mais que a pausa: ele já ia sair.
+        if v_ordem < 0.0 {
+            p.recuo = 0;
+        }
         if p.recuo != 0 {
             // De frente para o inimigo, dá passos para trás até sair do alcance; depois para e respira.
             if em_contato {
@@ -605,7 +666,29 @@ impl Batalha {
         if !persegue_agora && dist_frente >= DIST_FREIO {
             p.alvo_vx += correcao.0;
             p.alvo_vy += correcao.1;
+        } else if v_ordem < 0.0 && correcao.0 * ux + correcao.1 * uy < 0.0 {
+            // Saindo da luta por ordem, pode descer para o lugar mesmo com inimigo perto.
+            p.alvo_vx += correcao.0;
+            p.alvo_vy += correcao.1;
         }
+        // Quem está longe da luta não é estátua: muda o peso de perna, desalinha, olha em volta, e o medo ou
+        // a coragem o afastam ou aproximam da frente. Cada um no seu tempo.
+        p.olha = 0.0;
+        p.alerta = dist_frente < DIST_FREIO;
+        if da_companhia.is_some() && !persegue_agora && dist_frente >= DIST_FREIO {
+            let (a, b, vira) = self.inquieto(i);
+            let solto = INQUIETO_M * (1.4 - f.disciplina);
+            let (l, d) = (a * solto, b * solto + CORAGEM_M * (f.coragem - 0.5) - MEDO_M * p.medo);
+            p.alvo_vx += (uy * l + ux * d) * crate::comando::K_LUGAR;
+            p.alvo_vy += (-ux * l + uy * d) * crate::comando::K_LUGAR;
+            if v_ordem == 0.0 {
+                p.olha = vira;
+            }
+        }
+        // Perna ferida: manca.
+        let perna = self.perna_ferida(i);
+        p.alvo_vx *= 1.0 - perna;
+        p.alvo_vy *= 1.0 - perna;
         // Sem ordem de empurrar em massa, cada um guarda a distância da formação até o da frente (avança
         // quando abre lugar) e para à distância de lutar com a lança, mais perto quanto mais coragem.
         if !empurra_ordem && !persegue_agora {
@@ -633,6 +716,18 @@ impl Batalha {
 }
 
 impl Batalha {
+    /// Para onde o homem que espera quer se ajeitar agora (de lado e para a frente, -1 a 1) e quanto vira
+    /// a cabeça (rad). Muda a cada 4 a 12 s, em tempo próprio de cada um.
+    fn inquieto(&self, i: usize) -> (f32, f32, f32) {
+        let mut s = ficha::sorteio::Sorteio::novo(self.semente ^ 0x1E57 ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let dura = 4.0 + 8.0 * s.unif();
+        let vez = ((self.tempo() + 12.0 * s.unif()) / dura) as u64;
+        let mut s = ficha::sorteio::Sorteio::novo(self.semente ^ 0x0A1B ^ (i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (vez << 40));
+        let (a, b) = (2.0 * s.unif() - 1.0, 2.0 * s.unif() - 1.0);
+        let vira = if s.unif() < 0.4 { OLHA_RAD * (2.0 * s.unif() - 1.0) } else { 0.0 };
+        (a, b, vira)
+    }
+
     /// 2c: ouve o comandante (voz de comando) ou um vizinho da companhia (passar a palavra), se o sinal
     /// fica acima do barulho. 2d: obedecer leva tempo (mais para quem tem pouca disciplina), e com medo
     /// ninguém aceita uma ordem de avançar. Devolve a versão que passa a seguir (0 se nada muda).
@@ -656,8 +751,9 @@ impl Batalha {
         if comp.toque_versao > nova && comp.corneteiro != crate::comando::NENHUM && self.tempo() < comp.toque_ate {
             let (antes, tocada) = (&comp.ordens[minha as usize], &comp.ordens[comp.toque_versao as usize]);
             let (dx, dy) = self.rel(comp.corneteiro as usize, i);
-            if antes.filas == tocada.filas
+            if (antes.filas == tocada.filas
                 && antes.espaco == tocada.espaco
+                || tocada.ensaiada)
                 && a_distancia(CORNETA_1M, dx * dx + dy * dy) >= LIMIAR_TOQUE * ruido
             {
                 nova = comp.toque_versao;

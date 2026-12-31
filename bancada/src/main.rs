@@ -198,6 +198,57 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--punica") {
+        // Roma contra Cartago, a partida do jogo. `--troca S`: Roma troca as linhas aos S segundos.
+        // `--ia`: Cartago com general. `--ate S` (padrão 300).
+        let numero = |nome: &str| args.iter().position(|a| a == nome).and_then(|i| args.get(i + 1)?.parse::<u64>().ok());
+        let mut b = sim::Batalha::punica_de(numero("--semente").unwrap_or(1415), 100.0, numero("--manipulos").unwrap_or(30) as usize);
+        if args.iter().any(|a| a == "--ia") {
+            b.comandar_sozinho(1);
+        }
+        let ate = numero("--ate").unwrap_or(300);
+        let t0 = std::time::Instant::now();
+        for t in 1..=ate {
+            if numero("--troca") == Some(t) {
+                println!("troca: {:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+            }
+            for _ in 0..sim::HZ {
+                b.passo();
+            }
+            if let Some(t0) = numero("--troca").filter(|&t0| t >= t0 && t < t0 + 90 && (t - t0) % 5 == 4) {
+                // Quem já sabe da troca, largura da frente e lugar das duas linhas que se trocam.
+                let mut l = format!("troca +{:2}", t - t0 + 1);
+                for tropa in [1u8, 2] {
+                    let v: Vec<usize> = (0..b.homens()).filter(|&i| b.tropa[i] == tropa && b.apto(i)).collect();
+                    let sabem = v.iter().filter(|&&i| b.companhias[b.companhia[i] as usize].ordens[b.ordem_versao[i] as usize].ensaiada).count();
+                    let cs: Vec<_> = b.companhias.iter().filter(|c| c.tropa == tropa).collect();
+                    let y = v.iter().map(|&i| b.y[i]).sum::<f32>() / v.len().max(1) as f32;
+                    l += &format!(" | {} sabem {:.2} y {y:.0} ref {:.0} v {:.1} de 20 filas {}", sim::cenario::nome(tropa), sabem as f32 / v.len().max(1) as f32, cs.iter().map(|c| c.oy).sum::<f32>() / cs.len() as f32, cs.iter().map(|c| c.ordem().v).sum::<f32>() / cs.len() as f32, cs.iter().filter(|c| c.ordem().filas == 20).count());
+                }
+                println!("{l}");
+            }
+            if t % 30 == 0 {
+                let conta = |f: &dyn Fn(usize) -> bool| (0..b.homens()).filter(|&i| f(i)).count();
+                let mut l = format!("punica t={t:4} ms/passo={:.1}", t0.elapsed().as_secs_f32() * 1000.0 / (t * sim::HZ as u64) as f32);
+                for tropa in 1..=4u8 {
+                    let da = |i: usize| b.tropa[i] == tropa;
+                    let n = conta(&da).max(1);
+                    let y = (0..b.homens()).filter(|&i| da(i) && b.apto(i)).map(|i| b.y[i]).sum::<f32>() / conta(&|i| da(i) && b.apto(i)).max(1) as f32;
+                    let g = (0..b.homens()).filter(|&i| da(i)).map(|i| b.desgaste[i]).sum::<f32>() / n as f32;
+                    l += &format!(
+                        " | {} firmes {:.2} mortos {:.3} fuga {:.2} gasto {g:.2} y {y:.0}",
+                        sim::cenario::nome(tropa),
+                        conta(&|i| da(i) && b.apto(i)) as f32 / n as f32,
+                        conta(&|i| da(i) && b.condicao[i] == sim::MORTO) as f32 / n as f32,
+                        conta(&|i| da(i) && b.fuga[i] != 0) as f32 / n as f32
+                    );
+                }
+                let abertas = b.companhias.iter().filter(|c| c.ordem().filas == 20).count();
+                println!("{l} | fechadas {abertas}");
+            }
+        }
+        return;
+    }
     if args.iter().any(|a| a == "--partida") {
         // A batalha do jogo (20 mil, 100 m entre as linhas), sem nenhuma ordem, até quebrar ou 90 min.
         let r = sim::medir_batalha(sim::Batalha::nova_a(20000, 1415, 100.0), 5400.0);
