@@ -94,7 +94,6 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 - Troca de linhas irregular: na ponta da linha a tropa pode se desfazer, e muitos hastati fogem na saída.
 - Ainda há homens amontoados e em fila atrás da linha; fugitivos e caídos em cordão.
 - Medir a partida até a derrota de um lado: duração e quem vence, com mais sementes.
-- Escudo dos africanos: redondo (hoje) ou scutum tomado dos romanos, como na fonte. Fabricio decide.
 - Conferir pela tela, em sequência de imagens: mancar, rastejar, chegar perto ou se afastar por medo.
 
 **Etapa 1**
