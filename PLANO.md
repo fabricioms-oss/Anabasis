@@ -26,7 +26,7 @@ Três degraus de zoom, com zoom contínuo dentro de cada um. Em cada degrau o jo
 2. **Resultado mudar com a máquina.** Regra do determinismo no `CLAUDE.md`. Já conferido na 1a: mesma impressão digital no Linux e no Windows, com 1, 2 e 8 núcleos.
 3. **Medir só vale no PC de meta.** A nuvem tem 2 núcleos e nenhuma placa de vídeo.
 4. **Os degraus rodam juntos.** No degrau 3, os 20 mil continuam no modelo leve, mais a companhia e os corpos completos. A etapa 1 não pode usar a CPU inteira. Medido no PC de meta: na luta longa, com 4 núcleos, o pior p95 até o 3º minuto usa 43% do passo (antes do corte de custo dos caídos).
-5. **Fronteira entre modelos.** Homem completo empurrando e golpeando homem leve. O estado leve guarda desde já a ação (guarda, golpe, recuperação, caído, rastejando), a ferida por região do corpo e o rumo, para o corpo completo retomar sem salto. (Rastejar ainda não existe: ver Pendências.)
+5. **Fronteira entre modelos.** Homem completo empurrando e golpeando homem leve. O estado leve guarda desde já a ação (guarda, golpe, recuperação, caído, rastejando), a ferida por região do corpo e o rumo, para o corpo completo retomar sem salto. (Rastejar já existe na simulação leve.)
 6. **Mente de 30 mil.** Percepção (quem vê quem) costuma pesar. Limitar a vizinhos próximos e a um campo de som numa grade.
 7. **Combinações crescem rápido.** Figurinhas (poses × direções × equipamento × feridas) e calibração (arma × armadura × treino). Manter poucas épocas até a etapa 4.
 
@@ -73,6 +73,7 @@ Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abr
 
 ### Erros que passaram
 - 30/12/2026: a cena de medição (bloco de 200 × 50) virou a partida sem ninguém decidir; aparecia em todas as imagens e só o Fabricio apontou. Causa: conferir testes e documentos, não a tela.
+- 31/12/2026: o general do jogador deslizava para fora do campo quando um fugitivo esbarrava nele; nenhum teste olhava para ele. Achado ao medir o tamanho do campo.
 
 ## Caminho
 1. **Primeiro cenário, só infantaria** (em andamento, aprovado em 31/12/2026). Deve aparecer:
@@ -89,18 +90,25 @@ Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abr
 ## Pendências
 Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriza fazer: o "sim" é do Fabricio.
 
+**Primeiro cenário**
+- Troca de linhas irregular: na ponta da linha a tropa pode se desfazer, e muitos hastati fogem na saída.
+- Ainda há homens amontoados e em fila atrás da linha; fugitivos e caídos em cordão.
+- Medir a partida até a derrota de um lado: duração e quem vence, com mais sementes.
+- Escudo dos africanos: redondo (hoje) ou scutum tomado dos romanos, como na fonte. Fabricio decide.
+- Conferir pela tela, em sequência de imagens: mancar, rastejar, chegar perto ou se afastar por medo.
+
 **Etapa 1**
 1. 1f: medir no PC de meta o p95 dos quadros do `anabasis.exe` na luta (aparece no painel da janela) e repetir `bancada.exe --luta` com tudo fechado.
 2. 1f: exércitos iguais ≈ 50/50. A bateria neutra depois da 2d quebra nas 8 sementes, mas o registro não diz quantas cada lado venceu.
 3. 1b: segunda fonte para velocidade × densidade (só Weidmann foi comparado; falta a turbulência de multidão de Helbing) e registro da densidade máxima.
-4. Número de soldados ajustável para PCs mais fracos (instruções do projeto): hoje são 20 mil fixos no jogo.
+4. Número de soldados ajustável para PCs mais fracos (instruções do projeto): hoje são cerca de 18 mil fixos no jogo.
 
 **Etapa 2**
 5. 2e: Fabricio jogar e apontar o que está errado.
 6. 2b: girar uma companhia encaixada na linha a desmancha. 1c: o vencido morre pouco na fuga e muitos caídos sufocam na luta longa.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.
-9. 2a: o general vermelho não usa reservas, não recua nem responde a um flanco atacado; quando um general morre, ninguém assume.
+9. 2a: o general vermelho só usa a reserva para o buraco bem à frente dela, não recua nem responde a um flanco atacado; quando um general morre, ninguém assume.
 10. 2d: confiança no capitão e no general (vem da 1c) e o grito na percepção.
 11. 2c: mensageiro com corpo e que desvie da luta; elmo atrapalhando ouvir.
 12. 2c: poeira escondendo o estandarte; perder o estandarte abalar a companhia. 2f: giro de ala por ordem com mais sementes (com 2, uma vitória e uma derrota).
@@ -110,7 +118,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 14. Plano detalhado da etapa, que ainda não existe: descer para o capitão, voz como único meio dele, ordens do general ainda viajando, outros comandantes seguindo a última ordem conforme o temperamento.
 
 **Etapa 4**
-15. Escudo e lança como corpos, de que depende também a ordem de empurrar em massa (hoje o escudo é só um fator de defesa e a estocada não empurra) e rastejar, para quem tem a perna inutilizada.
+15. Escudo e lança como corpos, de que depende também a ordem de empurrar em massa (hoje o escudo é só um fator de defesa e a estocada não empurra). Enquanto isso, a lança dos de trás passa por cima do companheiro e homens ficam em pé sobre caídos.
 16. Comparar o cálculo leve com o completo em batalhas pequenas (contradição 3).
 17. Figurinhas geradas do modelo 3D no lugar das silhuetas (contradição 4).
 
