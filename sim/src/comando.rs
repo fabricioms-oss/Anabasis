@@ -82,6 +82,33 @@ impl Ordem {
     }
 }
 
+/// Lugar a ocupar: meio da primeira fileira, frente e tamanho, m. `andou`: a companhia já está a caminho.
+#[derive(Clone, Copy, Debug)]
+pub struct Destino {
+    pub x: f32,
+    pub y: f32,
+    pub fx: f32,
+    pub fy: f32,
+    pub largura: f32,
+    pub fundo: f32,
+    pub andou: bool,
+    /// Chegou ou já luta: a marca some aqui, s. Infinito enquanto falta.
+    pub ate: f32,
+    pub(crate) de: (f32, f32),
+}
+
+impl Destino {
+    pub(crate) fn novo(c: &Companhia, adiante: f32, largura: f32, fundo: f32) -> Self {
+        Destino { x: c.ox + c.fx * adiante, y: c.oy + c.fy * adiante, fx: c.fx, fy: c.fy, largura, fundo, andou: false, ate: f32::INFINITY, de: (c.ox, c.oy) }
+    }
+
+    /// Quanto já andou para o lugar e quanto falta, m.
+    pub(crate) fn caminho(&self, c: &Companhia) -> (f32, f32) {
+        let ao_longo = |x: f32, y: f32| x * self.fx + y * self.fy;
+        (ao_longo(c.ox - self.de.0, c.oy - self.de.1), ao_longo(self.x - c.ox, self.y - c.oy))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Companhia {
     pub lado: u8,
@@ -127,6 +154,13 @@ pub struct Companhia {
     pub partiu: (f32, f32),
     /// Companhias para quem repete o toque quando aprende a manobra ensaiada (`doutrina.rs`).
     pub chama: Vec<(u16, crate::sinal::Recado)>,
+    /// Ordem dada à linha inteira que ainda não chegou aqui: os corneteiros vizinhos que a ouviram a repetem.
+    pub pendente: Option<crate::sinal::Recado>,
+    /// Versão que trouxe a última ordem de linha e até quando o corneteiro a repete para os vizinhos.
+    pub linha_versao: u16,
+    pub repassa_ate: f32,
+    /// Lugar que esta companhia vai ocupar numa troca de linhas (`doutrina.rs`).
+    pub destino: Option<Destino>,
 }
 
 impl Companhia {
@@ -536,6 +570,10 @@ impl Batalha {
                 espera_vizinhos: false,
                 partiu: (0.0, 0.0),
                 chama: Vec::new(),
+                pendente: None,
+                linha_versao: 0,
+                repassa_ate: 0.0,
+                destino: None,
                 homens: (0..fundo).map(|f| (col0..col1).filter(|&c| base + f * largura + c < base + n).count()).sum::<usize>() as u32,
             });
             col0 = col1;

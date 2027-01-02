@@ -208,13 +208,15 @@ fn main() {
         }
         let ate = numero("--ate").unwrap_or(300);
         let mut seguidos: Vec<usize> = Vec::new();
+        let mut no_toque: Vec<(bool, f32)> = Vec::new();
         let t0 = std::time::Instant::now();
         for t in 1..=ate {
             if numero("--troca") == Some(t) {
-                println!("troca: {:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+                no_toque = (0..b.companhias.len()).map(|c| (b.comandante(c).is_some(), b.companhias[c].oy)).collect();
+                println!("troca: {:?}", b.trocar_linhas(0));
             }
             if numero("--troca2") == Some(t) {
-                println!("troca 2 aos {t}: {:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+                println!("troca 2 aos {t}: {:?}", b.trocar_linhas(0));
             }
             // `--quebra`: para quando um lado fica com menos de 40% de firmes.
             if args.iter().any(|a| a == "--quebra") {
@@ -265,6 +267,24 @@ fn main() {
                 let onda = (boas.iter().map(|y| (y - meio).powi(2)).sum::<f32>() / boas.len() as f32).sqrt();
                 let furou = (0..b.homens()).filter(|&i| b.lado[i] == 1 && b.apto(i) && b.y[i] < meio - 8.0).count();
                 let foge = (0..b.homens()).filter(|&i| b.lado[i] == 0 && b.fuga[i] != 0).count();
+                if args.iter().any(|a| a == "--ouviu") {
+                    // Por manípulo, da esquerda para a direita, só os que tinham comandante no toque:
+                    // '.' não ouviu, 'o' ouviu e não andou 8 m, '#' ouviu e andou.
+                    for l in [1u8, 2] {
+                        let mut v: Vec<(i32, char)> = (0..b.companhias.len())
+                            .filter(|&c| b.companhias[c].tropa == l && no_toque.get(c).is_some_and(|x| x.0))
+                            .map(|c| {
+                                let comp = &b.companhias[c];
+                                let ouviu = comp.ordens.iter().any(|o| o.ensaiada);
+                                (comp.ox as i32, if !ouviu { '.' } else if (comp.oy - no_toque[c].1).abs() > 8.0 { '#' } else { 'o' })
+                            })
+                            .collect();
+                        v.sort_by_key(|x| x.0);
+                        let m: String = v.iter().map(|x| x.1).collect();
+                        let n = |k: char| v.iter().filter(|x| x.1 == k).count();
+                        println!("  {:10} {m}  ouviram {} andaram {} de {}", sim::cenario::nome(l), v.len() - n('.'), n('#'), v.len());
+                    }
+                }
                 if args.iter().any(|a| a == "--companhias") {
                     for c in b.companhias.iter().filter(|c| c.tropa == 2) {
                         println!("  x {:4.0} y {:4.0} filas {} v {:.1} linha {} entra {} acompanha {} versões {}", c.ox, c.oy, c.ordem().filas, c.ordem().v, c.linha, c.entra, c.acompanha, c.ordens.len());

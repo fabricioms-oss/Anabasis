@@ -56,7 +56,7 @@ Uma sessão por item. Decisões: infantaria genérica configurável (a pé, lan�
    - **2b. Ordens** (feita, ver `CLAUDE.md`): avançar, parar, recuar, girar a ala, alargar ou estreitar a frente, cerrar fileiras, perseguir ou não. Exige que cada homem saiba o seu lugar na formação (em relação ao capitão), não só uma velocidade.
    - **2c. Viagem** (feita: corneta, mensageiro, voz, corneteiro e estandarte por companhia; faltam a poeira e o mensageiro desviar da luta; ver `CLAUDE.md`): corneta (som a 343 m/s, abafado pelo barulho da luta), bandeira (linha de visada, poeira), mensageiro (corre, desvia da luta, pode morrer), voz do capitão (alcance curto); quem não ouve faz o que os vizinhos fazem. Alcances e velocidades das fontes, antes do código.
    - **2d. Obediência** (feita com disciplina e medo; falta a confiança): cumprir conforme disciplina, medo e confiança no capitão.
-   - **2e. Jogo** (código pronto e visto rodando com placa emulada; falta o Fabricio jogar): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
+   - **2e. Jogo** (feita; Fabricio jogou em 01/01/2027): escolher uma companhia, dar a ordem, ver a ordem viajar; tempo 1×, 2× e 4×.
    - **2f. Testes** (feita, ver `CLAUDE.md`): tempo de chegada por distância e meio, fração que cumpre, giro da ala por ordem (envolvimento), perseguição contida por ordem, custo.
 3. Companhia e a troca de degrau.
 4. Pessoal. Referência: regras e medidas de `proto3d/PLANO.md` do hoste (corpo físico, feridas, dor, sangue, armas). Rapier, usado no hoste em JS, é originalmente Rust.
@@ -72,6 +72,7 @@ Voltar sempre à Visão, no alto deste arquivo. Uma ideia entra se funciona nos 
 Antes de programar, escrever o que deve aparecer na tela. Antes de entregar, abrir o jogo (`ferramentas/ver.sh`), olhar de longe e de perto e comparar. Quem revisa não é quem programou. O que parecer errado na tela trava a entrega, mesmo com os testes passando. A entrega começa pelo que ainda está errado.
 
 ### Erros que passaram
+- 01/01/2027: a troca de linhas foi aprovada com um terço da frente; na batalha inteira só metade trocou, e quem achou foi o Fabricio. Regra: conferir sempre com a batalha inteira, e não calar aviso de falha sem pôr outro sinal no lugar.
 - 31/12/2026: resultado de 4 sementes tratado como prova de que a troca decidia a batalha; com 36 partidas o efeito é pequeno.
 - 30/12/2026: a cena de medição (bloco de 200 × 50) virou a partida sem ninguém decidir; aparecia em todas as imagens e só o Fabricio apontou. Causa: conferir testes e documentos, não a tela.
 - 31/12/2026: o general do jogador deslizava para fora do campo quando um fugitivo esbarrava nele; nenhum teste olhava para ele. Achado ao medir o tamanho do campo.
@@ -96,6 +97,10 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 - A ponta direita é contornada: africanos descem por fora e chegam aos triários.
 - Homens apertados onde a linha é empurrada e pequenos grupos soltos atrás dela.
 - Equilíbrio: Cartago é favorita (10 manípulos: Roma vence 2 de 12 sem ordem, 5 de 12 com duas trocas). Decidir com o Fabricio depois que ele jogar.
+- Troca tardia (aos 5 min): a linha fecha de 73 a 84%; nas pontas, manípulos tortos; cerca de 1 manípulo de hastati por partida ouve e não recua.
+- Um segundo L, passado 1 min, traz de volta a linha descansada mais próxima, mesmo que já tenha lutado (os hastati), e não os triários. Confirmar com o Fabricio.
+- Engasgos no PC de meta (p95 de 80 ms aos 376 s): ler a linha 'pior' do painel e corrigir; depois tirar as duas linhas de desempenho.
+- Efetivos históricos: o Fabricio quer o mesmo número e os mesmos tipos de tropa das batalhas reais (01/01/2027). Proposta à espera do sim: Trébia, cerca de 78 mil homens (Roma 16 mil romanos, 20 mil aliados e 4 mil cavaleiros; Cartago 20 mil de linha, 8 mil leves, 10 mil cavaleiros e cerca de 30 elefantes; Políbio 3.72). Pede cavalaria, tropa leve, elefantes, aliados, gauleses e iberos, e o passo pelo menos 2 vezes mais rápido (estimativa linear: 47 ms, limite de 33).
 - Medir a partida inteira (30 manípulos) até a derrota.
 - O mancar quase não se vê de cima.
 
@@ -106,7 +111,7 @@ Lista única, na ordem das etapas. Item feito sai daqui. Estar aqui não autoriz
 4. Número de soldados ajustável para PCs mais fracos (instruções do projeto): hoje são cerca de 18 mil fixos no jogo.
 
 **Etapa 2**
-5. 2e: Fabricio jogar e apontar o que está errado.
+5. 2e: o painel não mostra que L age na linha toda e 1 a 9 na escolha; avisos citam números de companhia que não existem no campo (resolver com o mouse).
 6. 2b: girar uma companhia encaixada na linha a desmancha. 1c: o vencido morre pouco na fuga e muitos caídos sufocam na luta longa.
 7. 2c: erro das ordens (decidido: atraso, perda e erro). Atraso e perda existem; nenhuma ordem se distorce no caminho.
 8. 2a: general morto. Pela visão, assume o maior posto vivo depois que a notícia corre; hoje ninguém mais manda ordens daquele lado.

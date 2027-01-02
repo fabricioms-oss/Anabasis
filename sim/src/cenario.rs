@@ -178,7 +178,7 @@ mod testes {
         for _ in 0..50 * HZ {
             b.passo();
         }
-        assert_eq!(b.trocar_linhas(0), Ok(PRINCEPS));
+        assert_eq!(b.trocar_linhas(0), Ok(crate::doutrina::Troca { entra: PRINCEPS, sai: HASTATUS, repetida: false }));
         for _ in 0..60 * HZ {
             b.passo();
         }
@@ -211,5 +211,31 @@ mod testes {
             b.passo();
         }
         assert!(b.postura[i] == crate::CAIDO && b.y[i] < y - 0.8, "andou {}", y - b.y[i]);
+    }
+
+    /// Na frente inteira, a corneta do general não chega às pontas: chega de corneteiro em corneteiro. E tocar
+    /// de novo no meio da troca não chama outra linha.
+    #[test]
+    fn corneta_em_cadeia_chega_as_pontas() {
+        let mut b = Batalha::punica(7, 20.0);
+        for _ in 0..25 * HZ {
+            b.passo();
+        }
+        let t = b.trocar_linhas(0).unwrap();
+        let marcas = |b: &Batalha| b.companhias.iter().filter(|c| c.destino.is_some()).count();
+        assert_eq!(marcas(&b), MANIPULOS);
+        // Como se a corneta do general só alcançasse o meio da linha.
+        b.toques.retain(|t| b.companhias[t.companhia as usize].ox.abs() < 60.0);
+        for _ in 0..2 * HZ {
+            b.passo();
+        }
+        assert_eq!(b.trocar_linhas(0).unwrap(), crate::doutrina::Troca { repetida: true, ..t });
+        b.toques.retain(|t| b.companhias[t.companhia as usize].ox.abs() < 60.0);
+        for _ in 0..10 * HZ {
+            b.passo();
+        }
+        let n = b.companhias.iter().filter(|c| c.tropa == PRINCEPS && c.ordens.iter().any(|o| o.ensaiada)).count();
+        assert!(n >= 28, "{n} de {MANIPULOS}");
+        assert!(b.companhias.iter().filter(|c| c.tropa == TRIARIUS).all(|c| c.ordens.iter().all(|o| !o.ensaiada)));
     }
 }

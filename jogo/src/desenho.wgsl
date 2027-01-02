@@ -50,10 +50,14 @@ fn vs(
     if (((estado >> 11u) & 1u) == 1u) {
         menor = 2.5;
     }
-    let m = max(meia, vec2<f32>(menor / cam.escala));
+    var m = max(meia, vec2<f32>(menor / cam.escala));
+    let marca = ((estado >> 28u) & 1u) == 1u;
+    if (marca) {
+        m = aux.xy;
+    }
     // x local: para a frente (ou dos pés à cabeça); y local: para a direita.
     var local = c * m;
-    if (cam.escala >= 6.0) {
+    if (cam.escala >= 6.0 && !marca) {
         // De perto cabe a arma: a lança passa 2 m à frente e 0,8 m atrás.
         if (caido) {
             local = c * vec2<f32>(0.95, 0.95);
@@ -83,7 +87,16 @@ fn sd_elipse(p: vec2<f32>, r: vec2<f32>) -> f32 {
 
 @fragment
 fn fs(i: Saida) -> @location(0) vec4<f32> {
+    if (((i.estado >> 28u) & 1u) == 1u) {
+        // Marca no chão do lugar que um bloco vai ocupar: contorno; o miolo só quando ele já está a caminho.
+        let longe = cam.escala < 1.5;
+        let borda = min(i.aux.x - abs(i.local.x), i.aux.y - abs(i.local.y)) * cam.escala;
+        let miolo = select(0.0, mix(0.25, 0.10, clamp((cam.escala - 3.0) / 3.0, 0.0, 1.0)), ((i.estado >> 29u) & 1u) == 1u);
+        let a = select(miolo, 0.85, borda < select(2.0, 1.0, longe));
+        return vec4<f32>(vec3<f32>(0.93, 0.92, 0.88) * vec3<f32>(0.93, 0.92, 0.88), a);
+    }
     let lado = i.estado & 3u;
+    let tropa = (i.estado >> 13u) & 7u;
     let caido = ((i.estado >> 2u) & 1u) == 1u;
     let condicao = (i.estado >> 3u) & 3u;
     let fugindo = ((i.estado >> 5u) & 1u) == 1u;
@@ -92,7 +105,14 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     let posto = (i.estado >> 8u) & 3u;
     let escolhida = ((i.estado >> 10u) & 1u) == 1u;
 
-    var cor = select(vec3<f32>(0.32, 0.52, 0.95), vec3<f32>(0.92, 0.34, 0.26), lado == 1u);
+    // Cada linha romana tem o seu azul, do mais claro (à frente) ao mais escuro (atrás).
+    var azul = vec3<f32>(0.20, 0.50, 1.00);
+    if (tropa == 1u) {
+        azul = vec3<f32>(0.50, 0.85, 1.00);
+    } else if (tropa == 3u) {
+        azul = vec3<f32>(0.06, 0.20, 0.58);
+    }
+    var cor = select(azul, vec3<f32>(0.92, 0.34, 0.26), lado == 1u);
     if (caido) {
         cor = cor * 0.55;
     }
@@ -111,11 +131,11 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
     if (fugindo) {
         cor = mix(cor, vec3<f32>(1.0, 0.88, 0.2), 0.7);
     }
-    if (escolhida) {
-        cor = mix(cor, vec3<f32>(0.3, 1.0, 0.45), 0.45);
+    if (escolhida && !fugindo) {
+        cor = mix(cor, vec3<f32>(0.3, 1.0, 0.45), 0.70);
     }
     if (((i.estado >> 11u) & 1u) == 1u) {
-        cor = select(vec3<f32>(0.02, 0.05, 0.35), vec3<f32>(0.30, 0.0, 0.03), lado == 1u);
+        cor = select(vec3<f32>(0.03, 0.03, 0.04), vec3<f32>(0.30, 0.0, 0.03), lado == 1u);
     }
     if (posto == 1u || ((i.estado >> 12u) & 1u) == 1u) {
         cor = mix(cor, vec3<f32>(1.0, 1.0, 1.0), 0.55);
@@ -152,13 +172,12 @@ fn fs(i: Saida) -> @location(0) vec4<f32> {
 
     let p = i.local;
     let px = 1.0 / cam.escala;
-    let tropa = (i.estado >> 13u) & 7u;
     let romano = tropa >= 1u && tropa <= 3u;
     let espada = tropa == 1u || tropa == 2u;
     let morto = condicao == 2u;
     // A meia distância a cor do lado manda; de perto, o linho aparece.
     let tinge = mix(0.95, 0.5, clamp((cam.escala - 12.0) / 30.0, 0.0, 1.0));
-    var lado_cor = select(vec3<f32>(0.16, 0.30, 0.72), vec3<f32>(0.70, 0.16, 0.12), lado == 1u);
+    var lado_cor = select(azul * 0.75, vec3<f32>(0.70, 0.16, 0.12), lado == 1u);
     if (escolhida) {
         lado_cor = vec3<f32>(0.15, 0.85, 0.30);
     }

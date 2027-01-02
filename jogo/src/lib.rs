@@ -182,7 +182,8 @@ impl Gpu {
         }
     }
 
-    fn desenhar(&mut self, cam: &Camera, inst: &[Inst], letras: &[texto::Letra]) {
+    /// Devolve quanto esperou pela tela, ms.
+    fn desenhar(&mut self, cam: &Camera, inst: &[Inst], letras: &[texto::Letra]) -> f32 {
         self.painel.preparar(&self.device, &self.queue, letras, cam.tela);
         if inst.len() > self.capacidade {
             self.capacidade = inst.len();
@@ -190,7 +191,10 @@ impl Gpu {
         }
         self.queue.write_buffer(&self.uniforme, 0, bytemuck::bytes_of(cam));
         self.queue.write_buffer(&self.instancias, 0, bytemuck::cast_slice(inst));
-        let quadro = match self.surface.get_current_texture() {
+        let t = Instant::now();
+        let textura = self.surface.get_current_texture();
+        let espera = t.elapsed().as_secs_f32() * 1000.0;
+        let quadro = match textura {
             wgpu::CurrentSurfaceTexture::Success(q) => q,
             wgpu::CurrentSurfaceTexture::Suboptimal(q) => {
                 self.surface.configure(&self.device, &self.config);
@@ -198,9 +202,9 @@ impl Gpu {
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 self.surface.configure(&self.device, &self.config);
-                return;
+                return espera;
             }
-            _ => return,
+            _ => return espera,
         };
         let vista = quadro.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut cmd = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -229,6 +233,7 @@ impl Gpu {
         }
         self.queue.submit([cmd.finish()]);
         self.queue.present(quadro);
+        espera
     }
 }
 
@@ -266,7 +271,9 @@ struct App {
     ms_quadro: f32,
     /// Quadros por segundo (média móvel).
     qps: f32,
-    quadros: Vec<f32>,
+    /// Últimos 300 quadros: tempo total e as partes dele, ms (ver `PARTES`).
+    quadros: Vec<[f32; 5]>,
+    partes: [f32; 4],
     quadro_i: usize,
     hud_em: Instant,
     inst: Vec<Inst>,
@@ -282,6 +289,7 @@ struct App {
     velocidade: u32,
     apertou_em: (f32, f32),
     retorno: String,
+    retorno_em: Instant,
     avisos_vistos: usize,
     /// Painel desenhado na janela (só no Windows) e se a ajuda está aberta (H).
     semente: u64,
@@ -312,6 +320,7 @@ impl App {
             ms_quadro: 0.0,
             qps: 0.0,
             quadros: Vec::with_capacity(300),
+            partes: [0.0; 4],
             quadro_i: 0,
             hud_em: Instant::now(),
             inst: Vec::with_capacity(HOMENS),
@@ -323,11 +332,12 @@ impl App {
             velocidade: 1,
             apertou_em: (0.0, 0.0),
             retorno: String::new(),
+            retorno_em: Instant::now(),
             avisos_vistos: 0,
             semente: SEMENTE,
             letras: Vec::new(),
             marca: Vec::new(),
-            ajuda: true,
+            ajuda: false,
         }
     }
 
@@ -338,7 +348,7 @@ impl App {
             return vec![c];
         }
         let cs = &self.batalha.companhias;
-        (0..cs.len()).filter(|&k| cs[k].lado == 0 && cs[k].linha == cs[c].linha).collect()
+        (0..cs.len()).filter(|&k| cs[k].lado == 0 && cs[k].tropa == cs[c].tropa).collect()
     }
 
     /// Nome da companhia para o painel: tropa e número, ou a linha inteira.
@@ -363,7 +373,7 @@ impl App {
     /// Manda uma ordem a partir da última que cada companhia recebeu.
     fn mandar(&mut self, mudar: impl Fn(&mut sim::comando::Ordem) -> &'static str) {
         let Some(c) = self.selecionada else {
-            self.retorno = "escolha uma companhia azul com um clique".into();
+            self.responder("escolha uma companhia azul com um clique".into());
             return;
         };
         // Numa linha inteira, todas recebem a mesma mudança, pela primeira.
@@ -379,7 +389,7 @@ impl App {
 
     fn mandar_por(&mut self, nome: &str, ordem: impl Fn(&sim::Batalha, usize) -> sim::comando::Ordem) {
         let Some(c) = self.selecionada else {
-            self.retorno = "escolha uma companhia azul com um clique".into();
+            self.responder("escolha uma companhia azul com um clique".into());
             return;
         };
         let cs = self.escolhidas();
@@ -394,18 +404,29 @@ impl App {
         }
         self.batalha.mudo = false;
         let quem = self.nome_da_escolha(c);
-        self.retorno = match volta {
+        let texto = match volta {
             Ok(meio) => format!("{quem}: {nome} (por {meio})"),
             Err(e) => format!("{quem}: {e}"),
         };
+        self.responder(texto);
     }
 
     /// A linha da frente sai pelos vãos e a de trás entra (sinal ensaiado, pela corneta).
     fn trocar_linhas(&mut self) {
-        self.retorno = match self.batalha.trocar_linhas(0) {
-            Ok(t) => format!("trocar linhas: entram os {} (por corneta)", sim::cenario::nome(t)),
-            Err(e) => format!("trocar linhas: {e}"),
+        let texto = match self.batalha.trocar_linhas(0) {
+            Ok(t) => {
+                let (entra, sai) = (sim::cenario::nome(t.entra), sim::cenario::nome(t.sai));
+                format!("{}{entra} entram, {sai} saem.", if t.repetida { "toque repetido: " } else { "" })
+            }
+            Err(e) => format!("{e}."),
         };
+        self.responder(texto);
+    }
+
+    /// Resposta à última tecla de ordem: fica alguns segundos no painel.
+    fn responder(&mut self, texto: String) {
+        self.retorno = texto;
+        self.retorno_em = Instant::now();
     }
 
     fn tela(&self) -> (f32, f32) {
@@ -435,17 +456,19 @@ impl App {
 
     fn quadro(&mut self) {
         let agora = Instant::now();
-        let dt = (agora - self.ultimo).as_secs_f32().min(0.1);
+        let real = (agora - self.ultimo).as_secs_f32();
+        let dt = real.min(0.1);
         self.ultimo = agora;
         self.acumulado += dt;
         self.tempo_real += dt;
         if dt > 0.0 {
-            self.qps = if self.qps == 0.0 { 1.0 / dt } else { self.qps * 0.95 + 0.05 / dt };
             // Últimos 300 quadros: o p95 do tempo de quadro dá o pior caso comum.
+            let [a, b, c, d] = self.partes;
+            let q = [real * 1000.0, a, b, c, d];
             if self.quadros.len() < 300 {
-                self.quadros.push(dt);
+                self.quadros.push(q);
             } else {
-                self.quadros[self.quadro_i] = dt;
+                self.quadros[self.quadro_i] = q;
                 self.quadro_i = (self.quadro_i + 1) % 300;
             }
         }
@@ -453,6 +476,7 @@ impl App {
         // anda mais devagar que o real, mas nunca para.
         self.acumulado += dt * (self.velocidade as f32 - 1.0);
         let mut passos = 0;
+        let t_sim = Instant::now();
         while self.acumulado >= sim::DT && passos < 2 * self.velocidade {
             let t = Instant::now();
             self.batalha.passo();
@@ -465,6 +489,8 @@ impl App {
         if self.acumulado > sim::DT {
             self.acumulado = 0.0;
         }
+        let ms_sim = t_sim.elapsed().as_secs_f32() * 1000.0;
+        let t_desenho = Instant::now();
 
         let mut verde = vec![false; self.batalha.companhias.len()];
         for c in self.escolhidas() {
@@ -493,7 +519,20 @@ impl App {
             // Um passo de cada perna a cada 1,4 m; rastejando, a cada 0,7 m.
             self.fase[i] = (self.fase[i] + anda * if b.postura[i] == 0 { 4.5 } else { 9.0 }) % std::f32::consts::TAU;
         }
+        // No chão, sob os homens: o lugar que vai ocupar cada bloco azul que entra numa troca de linhas.
+        for (comp, d) in b.companhias.iter().filter(|c| c.lado == 0).filter_map(|c| Some((c, c.destino?))) {
+            self.inst.push(Inst {
+                pos: [d.x - d.fx * 0.5 * d.fundo, d.y - d.fy * 0.5 * d.fundo],
+                dir: [d.fx, d.fy],
+                estado: comp.lado as u32 | 1 << 28 | (d.andou as u32) << 29,
+                carga: 0.0,
+                medo: 0.0,
+                sangue: 0.0,
+                aux: [0.5 * d.fundo + 1.0, 0.5 * d.largura + 1.0, 0.0, 0.0],
+            });
+        }
         // Primeiro os caídos, depois quem está em pé, por cima.
+        let mut estandartes = Vec::with_capacity(b.companhias.len());
         for i in (0..b.homens()).filter(|&i| b.postura[i] != 0).chain((0..b.homens()).filter(|&i| b.postura[i] == 0)) {
             self.inst.push(Inst {
                 pos: [b.x[i], b.y[i]],
@@ -516,14 +555,12 @@ impl App {
                 sangue: b.sangue_perdido[i] / (sim::combate::SANGUE_POR_KG * b.fichas[i].corpo.massa_kg),
                 aux: [self.fase[i], b.avanco_da_arma(i), b.olha[i], manca(&b.ferida[i])],
             });
-        }
-        // Estandartes por cima, para se verem de longe.
-        for comp in b.companhias.iter().filter(|c| c.estandarte != sim::comando::NENHUM) {
-            let k = comp.estandarte as usize;
-            if let Some(&n) = self.inst.iter().find(|n| n.pos == [b.x[k], b.y[k]]) {
-                self.inst.push(n);
+            if marca[i] == 1 {
+                estandartes.push(self.inst[self.inst.len() - 1]);
             }
         }
+        // Estandartes por cima, para se verem de longe.
+        self.inst.extend(estandartes);
         // Mensageiros a caminho, desenhados como homens de posto 3.
         for m in b.mensageiros.iter().filter(|m| m.estado == sim::sinal::Viagem::ACaminho) {
             let lado = b.companhias[m.companhia as usize].lado as u32;
@@ -531,11 +568,9 @@ impl App {
         }
         let (w, h) = self.tela();
         let cam = Camera { centro: self.centro, tela: [w, h], escala: self.escala, modo: if self.modo == 4 { 2 } else { self.modo }, _p: [0, 0] };
-        let t = Instant::now();
-        if let Some(gpu) = self.gpu.as_mut() {
-            gpu.desenhar(&cam, &self.inst, &self.letras);
-        }
-        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        let espera = self.gpu.as_mut().map_or(0.0, |gpu| gpu.desenhar(&cam, &self.inst, &self.letras));
+        let ms = t_desenho.elapsed().as_secs_f32() * 1000.0 - espera;
+        let t_painel = Instant::now();
         self.ms_quadro = self.ms_quadro * 0.95 + ms * 0.05;
 
         if self.hud_em.elapsed().as_secs_f32() > 0.25 {
@@ -548,20 +583,14 @@ impl App {
             let companhias = self.batalha.companhias.len();
             let placa = self.gpu.as_ref().map(|g| g.placa.as_str()).unwrap_or("");
             let mut q = self.quadros.clone();
-            q.sort_by(f32::total_cmp);
-            let p95 = q.get(q.len() * 95 / 100).copied().unwrap_or(0.0) * 1000.0;
+            q.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let p95 = q.get(q.len() * 95 / 100).map_or(0.0, |x| x[0]);
+            self.qps = 1000.0 * q.len() as f32 / q.iter().map(|x| x[0]).sum::<f32>().max(1.0);
+            let pior = q.last().copied().unwrap_or_default();
             let b = &self.batalha;
             let escolha = match self.selecionada {
                 Some(c) => {
-                    let comp = &b.companhias[c];
                     let homens: Vec<usize> = (0..b.homens()).filter(|&i| b.companhia[i] != u16::MAX && verde[b.companhia[i] as usize] && b.apto(i)).collect();
-                    let sabem = homens.iter().filter(|&&i| b.ordem_versao[i] as usize + 1 >= b.companhias[b.companhia[i] as usize].ordens.len()).count();
-                    let chefe = match b.comandante(c) {
-                        Some(k) if k == comp.capitao as usize => "capitão, ",
-                        Some(_) => "segundo, ",
-                        None => "sem comando, ",
-                    };
-                    let chefe = if self.linha_toda { "" } else { chefe };
                     // O ânimo pelo medo e pelo desgaste médios: é o que um general lê de longe.
                     let n = homens.len().max(1) as f32;
                     let abalo = homens.iter().map(|&i| b.medo[i].max(b.desgaste[i])).sum::<f32>() / n;
@@ -571,7 +600,9 @@ impl App {
                         a if a < 0.45 => "abalado",
                         _ => "por um fio",
                     };
-                    format!("{}{chefe}ânimo {animo}, {} firmes, {sabem} sabem a última ordem que chegou{}", self.nome_da_escolha(c) + ": ", homens.len(), if b.ordem_a_caminho(c) { ", outra a caminho" } else { "" })
+                    let sem = if !self.linha_toda && b.comandante(c).is_none() { " · sem comando" } else { "" };
+                    let vai = if b.ordem_a_caminho(c) { " · ordem a caminho" } else { "" };
+                    format!("{} · {} firmes · ânimo {animo}{sem}{vai}", self.nome_da_escolha(c), homens.len())
                 }
                 None => "nenhuma companhia escolhida".into(),
             };
@@ -588,40 +619,44 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let lado = |l: u8| {
-                    let (mut firmes, mut fugindo, mut caidos, mut mortos) = (0, 0, 0, 0);
+                    let (mut firmes, mut fugindo) = (0, 0);
                     for i in (0..b.homens()).filter(|&i| b.lado[i] == l) {
                         if b.apto(i) {
                             firmes += 1;
-                        } else if b.condicao[i] == sim::MORTO {
-                            mortos += 1;
-                        } else if b.fuga[i] != 0 {
+                        } else if b.condicao[i] != sim::MORTO && b.fuga[i] != 0 {
                             fugindo += 1;
-                        } else {
-                            caidos += 1;
                         }
                     }
-                    format!("{firmes:>5} firmes · {fugindo:>4} fugindo · {caidos:>4} no chão · {mortos:>4} mortos")
+                    format!("{firmes:>5} firmes · {fugindo:>4} fugindo")
                 };
+                let s = b.tempo() as u32;
                 let mut cima = vec![
-                    format!("{:.0} s de batalha · tempo {}× · {desempenho}", self.tempo_sim, self.velocidade),
-                    format!("Azul (você)  {}", lado(0)),
-                    format!("Vermelho     {}", lado(1)),
-                    String::new(),
+                    format!("{} min {:02} s · {}×", s / 60, s % 60, self.velocidade),
+                    format!("Roma     {}", lado(0)),
+                    format!("Cartago  {}", lado(1)),
                 ];
-                let mut e = escolha.clone();
-                if e.is_char_boundary(1) {
-                    e[..1].make_ascii_uppercase();
+                let mut meio = Vec::new();
+                if self.selecionada.is_some() {
+                    meio.push(maiuscula(&escolha));
                 }
-                match e.split_once(" firmes, ") {
-                    Some((quem, ordem)) => cima.extend([format!("{quem} firmes"), format!("  {ordem}")]),
-                    None => cima.push(e),
-                }
-                if !self.retorno.is_empty() {
-                    cima.push(format!("Última ordem: {}", self.retorno));
+                if !self.retorno.is_empty() && self.retorno_em.elapsed().as_secs_f32() < 8.0 {
+                    meio.push(maiuscula(&self.retorno));
                 }
                 if self.modo != 0 {
-                    cima.push(format!("Mostrando: {}", MODOS[self.modo as usize]));
+                    meio.push(format!("Mostrando: {}", MODOS[self.modo as usize]));
                 }
+                if !meio.is_empty() {
+                    cima.push(String::new());
+                    cima.extend(meio);
+                }
+                // Enquanto se procura a causa dos engasgos: o pior dos últimos 300 quadros e as partes dele.
+                cima.push(String::new());
+                cima.push(format!("{:.0} qps · p95 {p95:.0} ms · passo {:.0} ms", self.qps, self.ms_passo));
+                let outro = (pior[0] - pior[1..].iter().sum::<f32>()).max(0.0);
+                cima.push(format!(
+                    "pior {:.0} ms: simulação {:.0}, desenho {:.0}, tela {:.0}, painel {:.0}, fora {outro:.0}",
+                    pior[0], pior[1], pior[2], pior[3], pior[4]
+                ));
                 let t = self.tela();
                 let escala = self.janela.as_ref().map_or(1.0, |j| j.scale_factor() as f32);
                 self.letras.clear();
@@ -652,6 +687,8 @@ impl App {
             );
             mostrar(self.janela.as_deref(), &texto, &titulo);
         }
+        // O tempo deste quadro inteiro só se sabe no começo do próximo.
+        self.partes = [ms_sim, ms, espera, t_painel.elapsed().as_secs_f32() * 1000.0];
     }
 }
 
@@ -807,10 +844,9 @@ impl ApplicationHandler<()> for App {
                         self.linha_toda = nova.is_some() && nova == self.selecionada && self.clicou_em.elapsed().as_secs_f32() < 0.4;
                         self.clicou_em = Instant::now();
                         self.selecionada = nova;
-                        self.retorno = match self.selecionada {
-                            Some(c) => format!("{} escolhida", self.nome_da_escolha(c)),
-                            None => "nenhuma companhia azul aqui".into(),
-                        };
+                        if nova.is_some() {
+                            self.retorno.clear();
+                        }
                     }
                 }
             }
@@ -914,6 +950,12 @@ pub fn inicio() {
     rodar();
 }
 
+/// Começa a frase com maiúscula, também com acento.
+fn maiuscula(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map_or(String::new(), |p| p.to_uppercase().chain(c).collect())
+}
+
 /// Quanto a perna ferida atrasa o passo: positivo a esquerda, negativo a direita.
 fn manca(f: &[f32]) -> f32 {
     let (e, d) = (f[sim::combate::PERNA_ESQ].min(1.0), f[sim::combate::PERNA_DIR].min(1.0));
@@ -937,7 +979,7 @@ fn partida(semente: u64) -> sim::Batalha {
         let numero = |n: &str| std::env::var(n).ok().and_then(|v| v.parse::<u64>().ok());
         for t in 0..numero("PULAR").unwrap_or(0) * sim::HZ as u64 {
             if numero("TROCA").is_some_and(|s| s * sim::HZ as u64 == t) {
-                println!("{:?}", b.trocar_linhas(0).map(sim::cenario::nome));
+                println!("{:?}", b.trocar_linhas(0));
             }
             b.passo();
         }

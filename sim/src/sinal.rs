@@ -52,6 +52,10 @@ pub const PEGA_ESTANDARTE: f32 = 2.0;
 /// Avisos guardados para o jogador.
 pub const AVISOS_GUARDADOS: usize = 64;
 
+/// O corneteiro que soube de uma ordem de linha a repete por este tempo, s, para companhias até esta
+/// distância, m: as vizinhas e as seguintes, para um corneteiro caído não cortar a cadeia. Estimativas.
+pub const DURA_REPASSE: f32 = 8.0;
+pub const ALCANCE_REPASSE: f32 = 50.0;
 /// Potência do sinal a `d2` metros quadrados da fonte.
 pub fn a_distancia(fonte_1m: f32, d2: f32) -> f32 {
     fonte_1m / d2.max(1.0)
@@ -135,7 +139,7 @@ impl Batalha {
     fn receber(&mut self, c: usize, r: &Recado) -> u16 {
         let comp = &mut self.companhias[c];
         // Toque repetido do que já chegou: quem ouve fica em dia, sem ordem nova.
-        if r.num <= comp.num_movimento.max(comp.num_forma) && r.ordem.ensaiada {
+        if r.num <= comp.num_movimento.max(comp.num_forma) && (r.ordem.ensaiada || r.mudo) {
             return (comp.ordens.len() - 1) as u16;
         }
         let mut o = *comp.ultima();
@@ -194,6 +198,7 @@ impl Batalha {
             || (ordem.v, ordem.esforco, ordem.empurra, ordem.persegue)
                 != (anterior.v, anterior.esforco, anterior.empurra, anterior.persegue);
         let comp = &mut self.companhias[c];
+        comp.destino = None;
         comp.mandadas += 1;
         comp.mandada = crate::comando::Ordem { giro: 0.0, interrompe: false, anda: 0.0, ensaiada: false, v: if ordem.anda > 0.0 { 0.0 } else { ordem.v }, ..ordem };
         let mudo = self.mudo || ordem.ensaiada;
@@ -202,6 +207,7 @@ impl Batalha {
             let alvo = self.comandante(c).unwrap_or(self.companhias[c].capitao as usize);
             let (dx, dy) = (self.x[alvo] - self.x[g], self.y[alvo] - self.y[g]);
             let d = (dx * dx + dy * dy).sqrt();
+            self.companhias[c].pendente = mudo.then(|| recado.clone());
             self.toques.push(Toque { chega: self.tempo() + d / SOM, companhia: c as u16, recado, de_x: self.x[g], de_y: self.y[g] });
             if !mudo {
                 self.avisar_de(c, "corneta tocada");
@@ -218,6 +224,30 @@ impl Batalha {
 
     /// Dentro de cada companhia: o corneteiro que aprende uma ordem toca para os outros; o estandarte
     /// de quem não pode mais levá-lo passa para o companheiro firme mais perto, ou se perde.
+    /// Corneta em cadeia: o corneteiro que soube de uma ordem de linha a repete para as companhias próximas
+    /// do mesmo lado que ainda não a receberam. César conta que um vale impediu as outras legiões de ouvir
+    /// o toque (Guerra das Gálias 7.47); o repasse de companhia em companhia é escolha nossa.
+    fn repassar(&mut self, c: usize) {
+        let k = self.companhias[c].corneteiro;
+        if k == NENHUM || !self.apto(k as usize) {
+            return;
+        }
+        let (de_x, de_y) = (self.x[k as usize], self.y[k as usize]);
+        let agora = self.tempo();
+        let novos: Vec<Toque> = self
+            .companhias
+            .iter()
+            .enumerate()
+            .filter(|(v, comp)| *v != c && comp.lado == self.companhias[c].lado)
+            .filter_map(|(v, comp)| {
+                let d2 = (comp.ox - de_x).powi(2) + (comp.oy - de_y).powi(2);
+                let recado = comp.pendente.clone().filter(|_| d2 < ALCANCE_REPASSE * ALCANCE_REPASSE)?;
+                Some(Toque { chega: agora + d2.sqrt() / SOM, companhia: v as u16, recado, de_x, de_y })
+            })
+            .collect();
+        self.toques.extend(novos);
+    }
+
     fn sinais_da_companhia(&mut self) {
         let agora = self.tempo();
         for c in 0..self.companhias.len() {
@@ -225,6 +255,13 @@ impl Batalha {
             if k != NENHUM && self.apto(k as usize) && self.ordem_versao[k as usize] > self.companhias[c].toque_versao {
                 self.companhias[c].toque_versao = self.ordem_versao[k as usize];
                 self.companhias[c].toque_ate = agora + DURA_TOQUE;
+                if self.companhias[c].linha_versao > 0 && self.ordem_versao[k as usize] >= self.companhias[c].linha_versao {
+                    self.companhias[c].linha_versao = 0;
+                    self.companhias[c].repassa_ate = agora + DURA_REPASSE;
+                }
+            }
+            if self.companhias[c].repassa_ate > agora && self.passo % crate::HZ as u64 == 0 {
+                self.repassar(c);
             }
             let e = self.companhias[c].estandarte;
             if e != NENHUM && !self.apto(e as usize) {
@@ -238,9 +275,6 @@ impl Batalha {
                     .filter(|&(_, d2)| d2 < PEGA_ESTANDARTE * PEGA_ESTANDARTE)
                     .min_by(|a, b| a.1.total_cmp(&b.1));
                 self.companhias[c].estandarte = novo.map_or(NENHUM, |(i, _)| i as u32);
-                if novo.is_none() && self.companhias[c].lado == 0 {
-                    self.avisar_de(c, "perdeu o estandarte");
-                }
             }
         }
     }
@@ -275,6 +309,10 @@ impl Batalha {
             }
             if !ouviram.is_empty() {
                 let v = self.receber(c, &t.recado);
+                if t.recado.mudo && self.companhias[c].pendente.as_ref().is_some_and(|p| p.num <= t.recado.num) {
+                    self.companhias[c].pendente = None;
+                    self.companhias[c].linha_versao = v;
+                }
                 for &k in &ouviram {
                     self.ordem_versao[k] = v;
                 }

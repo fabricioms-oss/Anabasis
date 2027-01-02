@@ -24,6 +24,21 @@ pub const SAIDA_M: f32 = 28.0;
 pub const SOCORRE_M: f32 = 30.0;
 /// Quem passou disto dos manípulos ao lado para e espera por eles, m. Estimativa.
 pub const PASSOU_M: f32 = 4.0;
+/// Depois disto, s, a troca deixa de estar em curso, mesmo que alguém não tenha chegado. Estimativa.
+pub const TROCA_MAX_S: f32 = 60.0;
+/// Troca de linhas mandada: tropa que entra, tropa que sai, e se o toque só repetiu uma troca em curso.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Troca {
+    pub entra: u8,
+    pub sai: u8,
+    pub repetida: bool,
+}
+
+/// O lugar marcado: cheio depois de andar isto, e cumprido a menos disto, m.
+pub const PARTIU_M: f32 = 1.5;
+pub const CHEGOU_M: f32 = 3.0;
+/// A marca ainda fica isto depois da chegada, s, para se ver que a companhia obedeceu.
+pub const MARCA_S: f32 = 3.0;
 /// Linha que descansa com menos desgaste que isto está boa para entrar.
 pub const GASTO_BOM: f32 = 0.25;
 /// Quem sai da luta recua de frente a esta velocidade, m/s, até passar da linha que entra.
@@ -41,6 +56,30 @@ impl Batalha {
     }
 
     pub(crate) fn doutrina_passo(&mut self) {
+        // O lugar marcado: cheio quando a companhia anda para ele; some pouco depois de ela chegar ou encontrar
+        // o inimigo. Se ela não recebeu a ordem ou ficou sem comandante, fica vazio até o fim da troca.
+        if self.passo % 10 == 0 {
+            let agora = self.tempo();
+            for c in 0..self.companhias.len() {
+                let comp = &self.companhias[c];
+                let Some(mut d) = comp.destino else { continue };
+                let velha = self.ultima_troca[comp.lado as usize].is_none_or(|(_, t)| agora - t > TROCA_MAX_S);
+                if velha || agora > d.ate {
+                    self.companhias[c].destino = None;
+                    continue;
+                }
+                let (andou, falta) = d.caminho(comp);
+                let recebeu = comp.pendente.is_none();
+                if d.ate == f32::INFINITY && recebeu {
+                    if falta < CHEGOU_M || !comp.entra {
+                        (d.andou, d.ate) = (true, agora + MARCA_S);
+                    } else {
+                        d.andou = andou > PARTIU_M && self.comandante(c).is_some();
+                    }
+                }
+                self.companhias[c].destino = Some(d);
+            }
+        }
         // Cada companhia decide uma vez por segundo, revezando.
         let vez = (self.passo % HZ as u64) as usize;
         let mut c = vez;
@@ -60,6 +99,11 @@ impl Batalha {
         if (self.ordem_versao[k] as usize) + 1 < comp.ordens.len() {
             return;
         }
+        // Já na luta, quem entrou continua chamando quem ainda não o ouviu.
+        if !comp.chama.is_empty() && !comp.entra && comp.linha == 0 {
+            self.chamar(c);
+        }
+        let comp = &self.companhias[c];
         let limpa = Ordem { giro: 0.0, interrompe: false, anda: 0.0, ensaiada: false, ..o };
         if o.anda > 0.0 && comp.chegou(&o) {
             self.companhias[c].acompanha = true;
@@ -154,12 +198,18 @@ impl Batalha {
 
     /// O corneteiro de quem entra (ou, sem ele, a voz do comandante) chama quem está à frente para sair.
     fn chamar(&mut self, c: usize) {
-        let comp = &mut self.companhias[c];
-        if comp.chama.is_empty() {
+        // Repete a cada segundo até quem deve sair ter recebido.
+        let mut chama = std::mem::take(&mut self.companhias[c].chama);
+        chama.retain(|(alvo, r)| {
+            let a = &self.companhias[*alvo as usize];
+            a.num_movimento < r.num && self.comandante(*alvo as usize).is_some()
+        });
+        self.companhias[c].chama = chama.clone();
+        let comp = &self.companhias[c];
+        if chama.is_empty() {
             return;
         }
         let quem = if comp.corneteiro != crate::comando::NENHUM { comp.corneteiro } else { comp.capitao };
-        let chama = std::mem::take(&mut comp.chama);
         if quem == crate::comando::NENHUM {
             return;
         }
@@ -172,7 +222,41 @@ impl Batalha {
 
     /// Troca a linha da frente pela menos gasta das que esperam. Sinal ensaiado: vai pela corneta. Quem
     /// entra repete o toque para quem está à frente dele, porque a corneta do general não chega à luta.
-    pub fn trocar_linhas(&mut self, lado: u8) -> Result<u8, &'static str> {
+    pub fn trocar_linhas(&mut self, lado: u8) -> Result<Troca, &'static str> {
+        // Tocar de novo completa a mesma troca: chama quem ainda não recebeu, em vez de outra linha. Ela está
+        // em curso enquanto alguém ainda entra, ainda espera ser chamado para sair ou ainda recua.
+        let em_curso = self.ultima_troca[lado as usize].filter(|&(_, quando)| {
+            self.tempo() - quando < TROCA_MAX_S
+                && (0..self.companhias.len()).any(|c| {
+                    let k = &self.companhias[c];
+                    let recua = k.ultima().ensaiada && k.ultima().v < 0.0;
+                    k.lado == lado && (k.destino.is_some() || !k.chama.is_empty() || recua) && self.comandante(c).is_some()
+                })
+        });
+        let faltam: Vec<usize> = (0..self.companhias.len())
+            .filter(|&c| self.companhias[c].lado == lado && self.companhias[c].destino.is_some() && self.comandante(c).is_some())
+            .collect();
+        if let Some((troca, _)) = em_curso {
+            let tropa = troca.entra;
+            let g = self.general[lado as usize];
+            if g == crate::comando::NENHUM || !self.apto(g as usize) {
+                return Err("o general não pode mandar");
+            }
+            let (de_x, de_y) = (self.x[g as usize], self.y[g as usize]);
+            for c in faltam {
+                let comp = &self.companhias[c];
+                let d = ((comp.ox - de_x).powi(2) + (comp.oy - de_y).powi(2)).sqrt();
+                if let Some(recado) = comp.pendente.clone() {
+                    self.toques.push(crate::sinal::Toque { chega: self.tempo() + d / crate::sinal::SOM, companhia: c as u16, recado, de_x, de_y });
+                }
+            }
+            // Quem já ouviu também repete de novo para os vizinhos.
+            let ate = self.tempo() + crate::sinal::DURA_REPASSE;
+            for comp in self.companhias.iter_mut().filter(|c| c.lado == lado && c.linha == 0 && c.tropa == tropa) {
+                comp.repassa_ate = ate;
+            }
+            return Ok(Troca { repetida: true, ..troca });
+        }
         let da_linha = |b: &Self, l: u8| -> Vec<usize> {
             (0..b.companhias.len()).filter(|&c| b.companhias[c].lado == lado && b.companhias[c].linha == l && b.comandante(c).is_some()).collect()
         };
@@ -200,6 +284,24 @@ impl Batalha {
         for &c in &entra {
             let o = Ordem { v: 1.3, esforco: 0.6, anda: 0.0, ..base(self, c) };
             self.ordenar(c, o)?;
+            // O lugar que vai ocupar: à frente dele, na altura dos manípulos mais próximos que saem.
+            let comp = &self.companhias[c];
+            let mut perto: Vec<(f32, f32)> = sai
+                .iter()
+                .map(|&k| {
+                    let (dx, dy) = (self.companhias[k].ox - comp.ox, self.companhias[k].oy - comp.oy);
+                    ((dx * comp.fy - dy * comp.fx).abs(), dx * comp.fx + dy * comp.fy)
+                })
+                .filter(|p| p.1 > 0.0)
+                .collect();
+            perto.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let n = perto.len().min(2);
+            if n > 0 {
+                let adiante = perto[..n].iter().map(|p| p.1).sum::<f32>() / n as f32;
+                let e = comp.mandada.espaco;
+                let fundo = comp.homens as f32 / filas as f32 * e;
+                self.companhias[c].destino = Some(crate::comando::Destino::novo(comp, adiante, filas as f32 * e, fundo));
+            }
         }
         // As linhas estão em xadrez: numa das pontas, quem sai não tem ninguém para entrar ao lado de fora
         // dele. Esse manípulo dobra e fica, segurando a ponta. Escolha nossa.
@@ -224,6 +326,7 @@ impl Batalha {
             // Quem sai não obedece ao toque do general, e sim ao de quem entra, quando este já está logo
             // atrás dele: se saísse antes, o inimigo tomaria o lugar vazio.
             let recado = self.toques.pop().expect("toque").recado;
+            self.companhias[c].pendente = None;
             // As duas companhias que entram mais perto dela repetem o toque.
             let mut perto: Vec<(f32, usize)> = entra
                 .iter()
@@ -237,7 +340,11 @@ impl Batalha {
                 self.companhias[e].chama.push((c as u16, recado.clone()));
             }
         }
-        Ok(tropa)
+        // A tropa da maioria: numa das pontas pode ter ficado um manípulo de outra linha.
+        let sai = (0..8u8).max_by_key(|&t| sai.iter().filter(|&&c| self.companhias[c].tropa == t).count()).unwrap_or(0);
+        let troca = Troca { entra: tropa, sai, repetida: false };
+        self.ultima_troca[lado as usize] = Some((troca, self.tempo()));
+        Ok(troca)
     }
 
     /// Reserva africana: entra quando a linha à frente dela afrouxa. Usada pelo general automático.

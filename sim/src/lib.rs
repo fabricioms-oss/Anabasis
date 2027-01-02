@@ -139,6 +139,8 @@ pub struct Batalha {
     pub companhia: Vec<u16>,
     pub companhias: Vec<comando::Companhia>,
     pub general: [u32; 2],
+    /// Última troca de linhas mandada por lado, e quando (s).
+    pub ultima_troca: [Option<(doutrina::Troca, f32)>; 2],
     /// Generais que comandam sozinhos, por lado (`general.rs`); `None`: só quem está de fora manda.
     pub planos: [Option<general::Plano>; 2],
     /// Posto de cada homem (`comando::SOLDADO`, `OFICIAL` ou `GENERAL`).
