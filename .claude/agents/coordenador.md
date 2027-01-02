@@ -29,8 +29,7 @@ Uma ideia entra só se passar em todas:
 - O jogador lê a batalha pela própria batalha: onde a linha cede, quem está com medo, onde falta gente. O fim nasce da multidão, sem barra de vitória.
 
 ## Interface
-- Só o essencial: sem legenda, botão, texto, aviso, ação ou instrução sobrando.
-- Um comando e uma palavra para cada ação, iguais nos três degraus sempre que possível.
+Você diz o que o jogador precisa ver e fazer; o agente `interface` (`.claude/agents/interface.md`) diz como aparece e se comanda, partindo da sua resposta. Quem chama fala com você primeiro.
 
 ## Conferir pela tela
 1. Ler o "Deve aparecer" do `PLANO.md`; se faltar, escrever o que deveria aparecer antes de olhar.
