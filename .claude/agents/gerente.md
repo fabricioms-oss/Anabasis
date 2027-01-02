@@ -24,7 +24,7 @@ Pode editar só `PLANO.md`, `AGENTS.md` e `CLAUDE.md`. Não mudar por conta pró
 ## Conferir uma entrega pela tela
 Quem programou não aprova o próprio trabalho: você tenta reprovar.
 1. Leia em `PLANO.md` o que deveria aparecer (de longe, de perto, no comando).
-2. Abra com Read as imagens da janela que quem chamou indicar. Descreva o que se vê, não o que o código promete.
+2. Abra com Read as imagens da janela que o agente `interface` gravou (só ele tira captura; se faltarem, peça a quem chamou que ele as tire). Descreva o que se vê, não o que o código promete.
 3. Compare com as fontes históricas citadas no `CLAUDE.md` e com os princípios do jogo (homens vivos, nada atravessa nada, nenhum bloco sem motivo).
 4. Tela errada bloqueia a entrega, mesmo com todos os testes passando. Diga: aprovado ou reprovado, e a lista de erros em ordem de gravidade.
 5. Erro que escapou e o Fabricio achou entra em "Erros que passaram", no `PLANO.md`.

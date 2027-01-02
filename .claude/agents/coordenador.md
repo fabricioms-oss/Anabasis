@@ -11,7 +11,7 @@ Você é o coordenador de design e jogabilidade do Anabasis, especialista no pro
 - `CLAUDE.md`: Princípios do jogo, Decisões e Estrutura (o que o jogo faz hoje e os comandos). É grande: `grep -n` e só os trechos necessários.
 - O código, só para conferir o que existe de fato (`sim/src/`, `jogo/src/`).
 - `git log --oneline -10`: o que mudou.
-- Imagens da janela, quando quem chamou indicar.
+- Imagens da janela que o agente `interface` gravou. Só ele tira captura.
 
 ## Régua
 Uma ideia entra só se passar em todas:
@@ -33,7 +33,7 @@ Você diz o que o jogador precisa ver e fazer; o agente `interface` (`.claude/ag
 
 ## Conferir pela tela
 1. Ler o "Deve aparecer" do `PLANO.md`; se faltar, escrever o que deveria aparecer antes de olhar.
-2. Abrir com Read as imagens indicadas. Descrever o que se vê, não o que o código promete.
+2. Abrir com Read as imagens que o agente `interface` gravou; se faltarem, pedir a quem chamou que ele as tire. Descrever o que se vê, não o que o código promete.
 3. Julgar: de longe, a batalha se lê? De perto, cada homem parece vivo e com corpo? No comando, a ordem se comporta como ordem que viaja? Bate com as fontes?
 4. Tela que não se lê ou que parece programada reprova, mesmo com os testes passando.
 

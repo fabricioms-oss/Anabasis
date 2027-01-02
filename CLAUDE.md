@@ -14,7 +14,7 @@ Dono: Fabricio. Responder em português do Brasil, direto, sem introdução nem 
 - Uma sessão = um objetivo. Terminou: commit, push e para.
 - Nunca ler arquivo grande inteiro: `grep -n` e ler só o trecho.
 - Testes sem tela, uma linha por medição. Saída longa vai para arquivo, não para a conversa.
-- Captura de tela só quando Fabricio apontar problema visual.
+- Captura de tela: só o agente `interface` tira, sempre que precisar para revisar ou conferir. Os outros não capturam; usam as imagens que ele gravou.
 - Resposta final curta, sem recapitular.
 - Ao fechar cada etapa, registrar abaixo o que foi medido, os limites, o próximo passo e como repetir.
 
